@@ -150,10 +150,15 @@ export const DashboardPage: React.FC = () => {
     [rooms, isPastClosing]
   );
 
-  // Pick the top urgent room (overdue OR within 20-min yellow warning) or unread notification
+  // Pick the top urgent room (overdue OR within 20-min yellow warning) or truly urgent unread notification
   const urgentRoom = overdueRooms[0] || nearEndRooms[0] || null;
   const isUrgentNearEnd = Boolean(!overdueRooms[0] && nearEndRooms[0]);
-  const topNotification = unreadNotifications[0] || null;
+  const topNotification =
+    unreadNotifications.find(
+      (n) =>
+        String(n.notification_type || '') !== 'ROOM_AVAILABLE' &&
+        !String(n.title || '').includes('ว่างพร้อมให้บริการ')
+    ) || null;
 
   const currentTimeShort = dashboardData?.serverTime
     ? formatTimeThai(dashboardData.serverTime).replace(' น.', '')

@@ -3,9 +3,13 @@ dist/
 .env
 .env.local
 .env.*.local
+!.env.example
+**/secrets.h
+!**/secrets.example.h
+*.secret.json
+*.secrets.*
 *.log
 .DS_Store
 wokwi-demo/
-hardware_esp32
 .agents/rules/*
 rules/*

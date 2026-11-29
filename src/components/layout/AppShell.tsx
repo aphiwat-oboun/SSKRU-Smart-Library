@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { ToastContainer } from '../common/ToastContainer';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -20,6 +20,23 @@ import { Topbar } from './Topbar';
 
 export const AppShell: React.FC = () => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+
+  // ล็อกการเลื่อนหน้าหลังอัตโนมัติทุกครั้งที่มี Popup/Modal (role="dialog") เปิดอยู่
+  useEffect(() => {
+    const syncScrollLock = () => {
+      const hasOpenDialog = Boolean(document.querySelector('[role="dialog"]'));
+      document.documentElement.style.overflow = hasOpenDialog ? 'hidden' : '';
+      document.body.style.overflow = hasOpenDialog ? 'hidden' : '';
+    };
+    syncScrollLock();
+    const observer = new MutationObserver(syncScrollLock);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    };
+  }, []);
 
   return (
     <div className="flex min-h-screen w-full bg-appbg text-ink overflow-x-hidden">

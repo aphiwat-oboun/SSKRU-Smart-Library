@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * SRRU SMART LIBRARY — REAL HARDWARE FIRMWARE (ESP32 + HLK-LD2410C mmWave)
+ * SSKRU SMART LIBRARY — REAL HARDWARE FIRMWARE (ESP32 + HLK-LD2410C mmWave)
  * ============================================================================
  * ใช้กับบอร์ด ESP32 จริง + เซนเซอร์เรดาร์ตรวจจับคน HLK-LD2410C (ไม่ใช่ PIR!)
  *
@@ -40,7 +40,7 @@ const char* WIFI_PASSWORD = "YOUR_LIBRARY_WIFI_PASSWORD";
 
 // 1.2 URL ของ Google Apps Script ระบบจริง (ตรงกับ VITE_DATABASE_URL ใน .env)
 const char* API_ENDPOINT  = "https://script.google.com/macros/s/AKfycbz1QFh5c_r2I_JKdtK6xV7nFb5aSbWV-mHF3TcRGQ9vH5g0GXh8vf3PSetQ40mSeHT1/exec";
-const char* IOT_API_KEY   = "SRRU_LIB_IOT_KEY_2026";
+const char* IOT_API_KEY   = "SSKRU_LIB_IOT_KEY_2026";
 
 // 1.3 รหัสห้องและอุปกรณ์ (เปลี่ยนให้ตรงกับบอร์ดของแต่ละห้อง)
 const char* DEVICE_ID        = "DEV_ROOM_01";
@@ -592,7 +592,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println("\n=============================================");
-  Serial.printf("  SRRU Smart Library REAL Hardware (%s)\n", ROOM_ID);
+  Serial.printf("  SSKRU Smart Library REAL Hardware (%s)\n", ROOM_ID);
   Serial.printf("  Device: %s | Sensor: HLK-LD2410C (%s)\n",
                 DEVICE_ID, LD2410_USE_UART ? "UART2" : "OUT Pin");
   Serial.printf("  Empty Timeout: %.1f min | Max Dist: %u cm\n",

@@ -105,8 +105,8 @@ export function initLocalGasRuntimeIfNeeded(): void {
   }
 
   const propertiesStore: Record<string, string> = {
-    IOT_API_SECRET: 'SRRU_IOT_SECRET_2026',
-    INITIAL_ADMIN_PASSWORD: 'Admin@SRRU2026'
+    IOT_API_SECRET: 'SSKRU_IOT_SECRET_2026',
+    INITIAL_ADMIN_PASSWORD: 'Admin@SSKRU2026'
   };
   let sheetsData: Record<string, unknown[][]> = {};
 
@@ -189,7 +189,7 @@ export function initLocalGasRuntimeIfNeeded(): void {
     })
   };
 
-  const LOCAL_CACHE_KEY = 'SRRU_LOCAL_GAS_CACHE_V1';
+  const LOCAL_CACHE_KEY = 'SSKRU_LOCAL_GAS_CACHE_V1';
   let persistedCache: Record<string, string> = {};
   try {
     const rawCache = localStorage.getItem(LOCAL_CACHE_KEY);

@@ -45,7 +45,7 @@ export const databaseConfig: DatabaseConfig = {
   wokwiApiUrl: rawWokwiUrl,
   gasWebAppUrl: detectedMode === 'gas' ? rawUrl : '',
   apiBaseUrl: detectedMode === 'api' ? rawUrl : '',
-  localStorageKey: 'SRRU_SMART_LIB_LOCAL_SHEETS_V1'
+  localStorageKey: 'SSKRU_SMART_LIB_LOCAL_SHEETS_V1'
 };
 
 export function getActiveGasWebAppUrl(): string {
@@ -53,7 +53,7 @@ export function getActiveGasWebAppUrl(): string {
     return databaseConfig.gasWebAppUrl;
   }
   if (typeof localStorage !== 'undefined') {
-    return (localStorage.getItem('SRRU_GAS_WEBAPP_URL') || '').trim();
+    return (localStorage.getItem('SSKRU_GAS_WEBAPP_URL') || '').trim();
   }
   return '';
 }

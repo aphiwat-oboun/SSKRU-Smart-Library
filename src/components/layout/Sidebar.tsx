@@ -10,7 +10,6 @@ import {
   BarChart3,
   Bell,
   Clock,
-  Cpu,
   DoorOpen,
   LayoutDashboard,
   ListOrdered,
@@ -63,7 +62,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen, onCloseMobile })
       badgeTone: 'warning'
     },
     { to: '/rooms', label: 'จัดการห้องทั้งหมด', icon: DoorOpen },
-    { to: '/iot', label: 'อุปกรณ์เซนเซอร์ IoT', icon: Cpu },
     { to: '/reports', label: 'รายงานสถิติ', icon: BarChart3 }
   ];
 
@@ -77,7 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen, onCloseMobile })
         onClick={onCloseMobile}
         className={({ isActive }) =>
           `group flex items-center gap-3 w-full rounded-xl transition-all ${
-            compact ? 'px-3.5 py-2.5 text-[14.5px]' : 'px-3.5 py-3 text-[15.5px]'
+            compact ? 'px-3.5 py-2.5 text-[15.5px]' : 'px-3.5 py-3 text-[16px]'
           } ${
             isActive
               ? 'bg-white/15 text-white font-bold shadow-sm ring-1 ring-white/15'
@@ -185,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen, onCloseMobile })
                     : 'bg-red-400'
                 }`}
               />
-              <span>{isOnline ? 'เซนเซอร์ปกติ' : 'ออฟไลน์'}</span>
+              <span>{isOnline ? 'ระบบออนไลน์' : 'ออฟไลน์'}</span>
             </div>
             <span className="text-[11px] font-semibold text-[#A8CDB8]">LIVE</span>
           </div>

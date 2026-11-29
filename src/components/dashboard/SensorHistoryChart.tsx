@@ -7,7 +7,6 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { databaseConfig } from '../../config/database';
 import { DailyUsageSummary } from '../../types/api';
 import { formatTimeThai } from '../../utils/formatters';
 
@@ -62,17 +61,8 @@ function formatThaiShortDate(d: Date, isToday: boolean): string {
   return `${d.getDate()} ${THAI_MONTHS[d.getMonth()]}`;
 }
 
-const WOKWI_STATUS_CACHE_KEY = 'SRRU_WOKWI_STATUS_CACHE_V1';
-const WOKWI_HISTORY_CACHE_KEY = 'SRRU_WOKWI_HISTORY_CACHE_V1';
-
-function readJsonCache<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
+const WOKWI_STATUS_CACHE_KEY = 'SSKRU_WOKWI_STATUS_CACHE_V1';
+const WOKWI_HISTORY_CACHE_KEY = 'SSKRU_WOKWI_HISTORY_CACHE_V1';
 
 function writeJsonCache(key: string, value: unknown): void {
   try {
@@ -92,16 +82,13 @@ export const SensorHistoryChart: React.FC<SensorHistoryChartProps> = ({
   const lastChartSignatureRef = useRef<string>('');
   const lastStatusKeyRef = useRef<string>('');
 
-  const [wokwiStatus, setWokwiStatus] = useState<WokwiRoomStatusRow | null>(() =>
-    readJsonCache<WokwiRoomStatusRow | null>(WOKWI_STATUS_CACHE_KEY, null)
-  );
-  const [wokwiHistory, setWokwiHistory] = useState<WokwiHistoryRow[]>(() =>
-    readJsonCache<WokwiHistoryRow[]>(WOKWI_HISTORY_CACHE_KEY, [])
-  );
+  const [wokwiStatus, setWokwiStatus] = useState<WokwiRoomStatusRow | null>(null);
+  const [wokwiHistory, setWokwiHistory] = useState<WokwiHistoryRow[]>([]);
   const [selectedDays, setSelectedDays] = useState<number>(7);
   const [chartType, setChartType] = useState<'line' | 'bar'>('line');
 
-  const wokwiUrl = databaseConfig.wokwiApiUrl;
+  // Sensors removed per professor feedback: chart always displays real production DB statistics
+  const wokwiUrl: string = '';
 
   const fetchWokwiHistory = useCallback(
     async (forceDays?: number) => {

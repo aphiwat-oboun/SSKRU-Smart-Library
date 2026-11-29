@@ -19,11 +19,12 @@ import {
   formatDateTimeThai,
   formatDurationHoursMinutes
 } from '../utils/formatters';
+import { decodeSskruStudentId } from '../utils/sskruStudentId';
 
 interface StudentUsageStat {
   student_id: string;
-  student_name: string;
-  student_year: number;
+  year_label: string;
+  program_label: string;
   faculty_name: string;
   major_name: string;
   count: number;
@@ -104,13 +105,30 @@ export const UsageHistoryPage: React.FC = () => {
       for (const sid of ids) {
         const cleanId = String(sid).trim();
         if (!cleanId) continue;
+        const dec = decodeSskruStudentId(cleanId);
         const info = studentMap.get(cleanId);
+
+        const resolvedYearLabel = dec
+          ? dec.yearLabel
+          : info?.student_year
+          ? `ปี ${info.student_year}`
+          : '-';
+        const resolvedProgram = dec?.programLabel || 'ภาคปกติ';
+        const resolvedFaculty =
+          (dec && dec.status !== 'INVALID_PROGRAM' && dec.facultyName) ||
+          info?.faculty_name ||
+          '-';
+        const resolvedMajor =
+          (dec && dec.status !== 'INVALID_PROGRAM' && dec.majorName) ||
+          info?.major_name ||
+          '-';
+
         const cur = stuCountMap.get(cleanId) || {
           student_id: cleanId,
-          student_name: info?.student_name || cleanId,
-          student_year: info?.student_year || 0,
-          faculty_name: info?.faculty_name || '-',
-          major_name: info?.major_name || '-',
+          year_label: resolvedYearLabel,
+          program_label: resolvedProgram,
+          faculty_name: resolvedFaculty,
+          major_name: resolvedMajor,
           count: 0,
           totalSeconds: 0
         };
@@ -118,15 +136,18 @@ export const UsageHistoryPage: React.FC = () => {
         cur.totalSeconds += dur;
         stuCountMap.set(cleanId, cur);
 
-        if (info?.student_year) {
+        if (dec?.status === 'ACTIVE') {
+          const yKey = `ชั้นปีที่ ${dec.yearLevel}`;
+          yearMap.set(yKey, (yearMap.get(yKey) || 0) + 1);
+        } else if (info?.student_year) {
           const yKey = `ชั้นปีที่ ${info.student_year}`;
           yearMap.set(yKey, (yearMap.get(yKey) || 0) + 1);
         }
-        if (info?.faculty_name && info.faculty_name !== '-') {
-          facultyMap.set(info.faculty_name, (facultyMap.get(info.faculty_name) || 0) + 1);
+        if (resolvedFaculty && resolvedFaculty !== '-') {
+          facultyMap.set(resolvedFaculty, (facultyMap.get(resolvedFaculty) || 0) + 1);
         }
-        if (info?.major_name && info.major_name !== '-') {
-          majorMap.set(info.major_name, (majorMap.get(info.major_name) || 0) + 1);
+        if (resolvedMajor && resolvedMajor !== '-') {
+          majorMap.set(resolvedMajor, (majorMap.get(resolvedMajor) || 0) + 1);
         }
       }
     }
@@ -202,15 +223,16 @@ export const UsageHistoryPage: React.FC = () => {
         <div className="bg-surface border border-line rounded-[20px] p-5 shadow-sm">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <Award className="w-5 h-5" />
-            <span>นักศึกษาที่ใช้บ่อยที่สุด</span>
+            <span>รหัสนักศึกษาที่ใช้บ่อยที่สุด</span>
           </div>
           {insights.topStudent ? (
             <div className="mt-2">
-              <div className="text-[19px] font-bold text-ink leading-snug truncate">
-                {insights.topStudent.student_name}
+              <div className="text-[20px] font-bold text-ink leading-snug tabular-nums">
+                {insights.topStudent.student_id}
               </div>
-              <div className="text-[14px] text-ink-secondary mt-0.5">
-                รหัส {insights.topStudent.student_id} · ใช้ {insights.topStudent.count} ครั้ง
+              <div className="text-[13.5px] text-ink-secondary mt-0.5 truncate">
+                {insights.topStudent.year_label} · {insights.topStudent.major_name} · ใช้{' '}
+                {insights.topStudent.count} ครั้ง
               </div>
             </div>
           ) : (
@@ -283,41 +305,43 @@ export const UsageHistoryPage: React.FC = () => {
             อันดับนักศึกษาที่เข้าใช้ห้องบ่อยที่สุด
           </h2>
           <div className="w-full overflow-x-auto border border-line rounded-xl">
-            <table className="w-full border-collapse text-left text-[15px]">
+            <table className="w-full min-w-[820px] border-collapse text-left text-[15px]">
               <thead>
                 <tr className="bg-subtle text-ink-secondary text-[14px] font-bold border-b border-line">
-                  <th className="px-4 py-3 w-16 text-center">อันดับ</th>
-                  <th className="px-4 py-3">รหัสนักศึกษา</th>
-                  <th className="px-4 py-3">ชื่อ-นามสกุล</th>
-                  <th className="px-4 py-3">ชั้นปี</th>
-                  <th className="px-4 py-3">คณะ / สาขาวิชา</th>
-                  <th className="px-4 py-3 text-right">จำนวนครั้ง</th>
-                  <th className="px-4 py-3 text-right">เวลารวม</th>
+                  <th className="px-4 py-3 w-16 text-center whitespace-nowrap">อันดับ</th>
+                  <th className="px-4 py-3 whitespace-nowrap">รหัสนักศึกษา</th>
+                  <th className="px-4 py-3 whitespace-nowrap">ชั้นปี / ภาค</th>
+                  <th className="px-4 py-3 whitespace-nowrap">คณะ / วิทยาลัย</th>
+                  <th className="px-4 py-3 whitespace-nowrap">สาขาวิชา</th>
+                  <th className="px-4 py-3 text-right whitespace-nowrap">จำนวนครั้ง</th>
+                  <th className="px-4 py-3 text-right whitespace-nowrap">เวลารวม</th>
                 </tr>
               </thead>
               <tbody>
-                {insights.ranking.slice(0, 5).map((st, idx) => (
+                {insights.ranking.slice(0, 10).map((st, idx) => (
                   <tr
                     key={st.student_id}
                     onClick={() => openStudentDetailModal(st.student_id)}
                     className="border-b border-line last:border-b-0 hover:bg-subtle/70 cursor-pointer"
                   >
-                    <td className="px-4 py-3.5 text-center font-bold text-primary">
+                    <td className="px-4 py-3.5 text-center font-bold text-primary whitespace-nowrap">
                       #{idx + 1}
                     </td>
-                    <td className="px-4 py-3.5 font-bold text-ink">{st.student_id}</td>
-                    <td className="px-4 py-3.5 font-semibold text-ink">{st.student_name}</td>
-                    <td className="px-4 py-3.5 text-ink">
-                      {st.student_year ? `ปี ${st.student_year}` : '-'}
+                    <td className="px-4 py-3.5 font-bold text-ink tabular-nums whitespace-nowrap">
+                      {st.student_id}
                     </td>
-                    <td className="px-4 py-3.5">
-                      <div className="text-ink font-medium">{st.faculty_name}</div>
-                      <div className="text-[13.5px] text-ink-secondary">{st.major_name}</div>
+                    <td className="px-4 py-3.5 text-ink whitespace-nowrap">
+                      <span className="font-semibold">{st.year_label}</span>
+                      <span className="text-[13px] text-ink-secondary ml-1.5">
+                        ({st.program_label})
+                      </span>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-bold text-primary">
+                    <td className="px-4 py-3.5 text-ink font-medium whitespace-nowrap">{st.faculty_name}</td>
+                    <td className="px-4 py-3.5 text-ink-secondary whitespace-nowrap">{st.major_name}</td>
+                    <td className="px-4 py-3.5 text-right font-bold text-primary whitespace-nowrap">
                       {st.count} ครั้ง
                     </td>
-                    <td className="px-4 py-3.5 text-right font-semibold text-ink">
+                    <td className="px-4 py-3.5 text-right font-semibold text-ink whitespace-nowrap tabular-nums">
                       {formatDurationHoursMinutes(st.totalSeconds)}
                     </td>
                   </tr>

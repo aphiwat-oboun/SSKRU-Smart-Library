@@ -13,6 +13,7 @@ import { TableRowsSkeleton } from '../components/skeleton/Skeletons';
 import { useAppContext } from '../hooks/useAppContext';
 import { apiService, getCachedRpc } from '../services/apiClient';
 import { StudentMasterRecord } from '../types/database';
+import { decodeSskruStudentId } from '../utils/sskruStudentId';
 
 export const StudentsPage: React.FC = () => {
   const {
@@ -54,25 +55,45 @@ export const StudentsPage: React.FC = () => {
     void loadStudents();
   }, [loadStudents, studentDataVersion]);
 
+  const enrichedStudents = useMemo(() => {
+    return students.map((s) => {
+      const dec = decodeSskruStudentId(s.student_id);
+      return {
+        ...s,
+        student_year: dec?.yearLevel || s.student_year,
+        year_label: dec ? dec.yearLabel : `ปี ${s.student_year || 1}`,
+        program_label: dec?.programLabel || 'ภาคปกติ',
+        faculty_name:
+          (dec && dec.status !== 'INVALID_PROGRAM' && dec.facultyName) ||
+          s.faculty_name ||
+          '-',
+        major_name:
+          (dec && dec.status !== 'INVALID_PROGRAM' && dec.majorName) ||
+          s.major_name ||
+          '-'
+      };
+    });
+  }, [students]);
+
   const faculties = useMemo(
     () =>
       Array.from(
-        new Set(students.map((s) => s.faculty_name).filter(Boolean))
+        new Set(enrichedStudents.map((s) => s.faculty_name).filter((x) => x && x !== '-'))
       ).sort(),
-    [students]
+    [enrichedStudents]
   );
 
   const majors = useMemo(
     () =>
       Array.from(
-        new Set(students.map((s) => s.major_name).filter(Boolean))
+        new Set(enrichedStudents.map((s) => s.major_name).filter((x) => x && x !== '-'))
       ).sort(),
-    [students]
+    [enrichedStudents]
   );
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return students.filter((s) => {
+    return enrichedStudents.filter((s) => {
       if (yearFilter !== 'ALL' && String(s.student_year) !== yearFilter)
         return false;
       if (facultyFilter !== 'ALL' && s.faculty_name !== facultyFilter)
@@ -81,15 +102,13 @@ export const StudentsPage: React.FC = () => {
       if (statusFilter !== 'ALL' && s.student_status !== statusFilter)
         return false;
       if (q) {
-        const hay = `${s.student_id} ${s.student_name} ${
-          s.card_uid || ''
-        }`.toLowerCase();
+        const hay = `${s.student_id} ${s.faculty_name} ${s.major_name} ${s.program_label}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [
-    students,
+    enrichedStudents,
     searchQuery,
     yearFilter,
     facultyFilter,
@@ -222,15 +241,14 @@ export const StudentsPage: React.FC = () => {
 
       {!isLoading && !errorMsg && filteredStudents.length > 0 && (
         <div className="w-full overflow-x-auto border border-line rounded-xl">
-          <table className="w-full border-collapse text-left text-[15px]">
+          <table className="w-full min-w-[740px] border-collapse text-left text-[15px]">
             <thead>
               <tr className="bg-subtle text-ink-secondary text-[14px] font-bold border-b border-line">
                 <th className="px-4 py-3 whitespace-nowrap">รหัสนักศึกษา</th>
-                <th className="px-4 py-3 whitespace-nowrap">ชื่อ-นามสกุล</th>
-                <th className="px-4 py-3 whitespace-nowrap">ชั้นปี</th>
-                <th className="px-4 py-3">คณะ / สาขาวิชา</th>
+                <th className="px-4 py-3 whitespace-nowrap">ชั้นปี / ภาค</th>
+                <th className="px-4 py-3 whitespace-nowrap">คณะ / สาขาวิชา</th>
                 <th className="px-4 py-3 whitespace-nowrap">สถานะ</th>
-                <th className="px-4 py-3 whitespace-nowrap">การจัดการ</th>
+                <th className="px-4 py-3 whitespace-nowrap text-right">การจัดการ</th>
               </tr>
             </thead>
             <tbody>
@@ -239,20 +257,22 @@ export const StudentsPage: React.FC = () => {
                   key={s.student_id}
                   className="border-b border-line last:border-b-0 hover:bg-subtle/60"
                 >
-                  <td className="px-4 py-3.5 font-bold text-ink">
+                  <td className="px-4 py-3.5 font-bold text-ink tabular-nums whitespace-nowrap">
                     {s.student_id}
                   </td>
-                  <td className="px-4 py-3.5 font-semibold text-ink">{s.student_name}</td>
                   <td className="px-4 py-3.5 text-ink whitespace-nowrap">
-                    ชั้นปีที่ {s.student_year}
+                    <span className="font-semibold">{s.year_label}</span>
+                    <span className="text-[13px] text-ink-secondary ml-1.5">
+                      ({s.program_label})
+                    </span>
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="px-4 py-3.5 min-w-[240px]">
                     <div className="text-ink font-medium">{s.faculty_name}</div>
                     <div className="text-[13.5px] text-ink-secondary">
                       {s.major_name}
                     </div>
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="px-4 py-3.5 whitespace-nowrap">
                     <StatusBadge
                       status={
                         s.student_status === 'ACTIVE'
@@ -262,11 +282,11 @@ export const StudentsPage: React.FC = () => {
                       customLabel={s.student_status === 'ACTIVE' ? 'กำลังศึกษา' : s.student_status}
                     />
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="px-4 py-3.5 text-right whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => openStudentDetailModal(s.student_id)}
-                      className="h-9 px-4 rounded-xl border border-line-strong bg-surface text-[14px] font-bold text-primary hover:bg-primary-light"
+                      className="h-9 px-4 rounded-xl border border-line-strong bg-surface text-[14px] font-bold text-primary hover:bg-primary-light whitespace-nowrap"
                     >
                       ดูประวัติ
                     </button>

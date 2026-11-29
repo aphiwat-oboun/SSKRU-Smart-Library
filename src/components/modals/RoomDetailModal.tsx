@@ -383,14 +383,46 @@ export const RoomDetailModal: React.FC = () => {
           </button>
 
           {room && hasActiveSession && (
-            <button
-              type="button"
-              onClick={() => handleEndSession(sessionId, room.room_name)}
-              className="h-12 px-6 rounded-xl bg-primary hover:bg-primary-hover text-white text-[16px] font-bold inline-flex items-center gap-2"
-            >
-              <Square className="w-4 h-4 fill-current" />
-              <span>รับกุญแจคืนแล้ว</span>
-            </button>
+            <>
+              {(dashboardData?.summary?.waitingGroupsCount || 0) === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nowIso = new Date().toISOString();
+                    const rollback = optimisticUpdateRoom(room.room_id, (r) => ({
+                      ...r,
+                      room_status: 'OCCUPIED',
+                      effective_status: 'OCCUPIED',
+                      session_start_time: nowIso,
+                      elapsed_seconds: 0
+                    }));
+                    closeRoomDetailModal();
+                    showToast(`ต่อเวลาใช้งาน ${room.room_name} เรียบร้อยแล้ว (ไม่มีคิวรอ)`, 'success');
+                    apiService
+                      .extendRoomSession(sessionId, room.room_id, nowIso)
+                      .then(() => void refreshDashboard(false))
+                      .catch((err) => {
+                        rollback();
+                        showToast(
+                          err instanceof Error ? err.message : 'ไม่สามารถต่อเวลาใช้งานได้',
+                          'error'
+                        );
+                      });
+                  }}
+                  className="h-12 px-5 rounded-xl bg-[#EAF4FF] hover:bg-[#D7EAFF] text-[#1D5FD1] border border-[#BFDBFE] text-[15px] font-bold transition-colors"
+                >
+                  + ต่อเวลาใช้งาน
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleEndSession(sessionId, room.room_name)}
+                className="h-12 px-6 rounded-xl bg-primary hover:bg-primary-hover text-white text-[16px] font-bold inline-flex items-center gap-2"
+              >
+                <Square className="w-4 h-4 fill-current" />
+                <span>รับกุญแจคืนแล้ว</span>
+              </button>
+            </>
           )}
 
           {room && !hasActiveSession && room.room_status === 'AVAILABLE' && (

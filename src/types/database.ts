@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * SRC/TYPES/DATABASE.TS — Strict TypeScript Interfaces for all 12 Sheets
- * System: Library Room Monitoring & Smart Alert (SRRU Smart Library)
+ * System: Library Room Monitoring & Smart Alert (SSKRU Smart Library)
  * ============================================================================
  */
 

@@ -100,8 +100,8 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
 
-const DASHBOARD_CACHE_KEY = 'SRRU_DASHBOARD_CACHE_V1';
-const STAFF_CACHE_KEY = 'SRRU_STAFF_CACHE_V1';
+const DASHBOARD_CACHE_KEY = 'SSKRU_DASHBOARD_CACHE_V1';
+const STAFF_CACHE_KEY = 'SSKRU_STAFF_CACHE_V1';
 
 function readCachedDashboard(): DashboardSnapshot | null {
   try {

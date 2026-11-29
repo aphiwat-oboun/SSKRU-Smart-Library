@@ -120,9 +120,8 @@ export const LoginOverlay: React.FC = () => {
             {isSubmitting ? 'กำลังตรวจสอบสิทธิ์...' : 'เข้าสู่ระบบเจ้าหน้าที่'}
           </button>
 
-          <div className="p-3 bg-subtle border border-line rounded-xl text-[13px] text-ink-secondary text-center">
-            ผู้ดูแลระบบเริ่มต้น: <code className="font-bold text-ink">admin</code> /{' '}
-            <code className="font-bold text-ink">Admin@SRRU2026</code>
+          <div className="p-3 bg-subtle border border-line rounded-xl text-[12.5px] text-ink-secondary text-center">
+            ระบบสงวนสิทธิ์เฉพาะเจ้าหน้าที่ห้องสมุด มรภ.ศรีสะเกษ ที่ได้รับอนุญาตเท่านั้น
           </div>
         </form>
       </div>

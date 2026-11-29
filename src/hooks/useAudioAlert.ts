@@ -37,6 +37,7 @@ export function useAudioAlert(): AudioAlertControls {
     }
   }, []);
 
+  // เสียงกระดิ่งแจ้งเตือนเบา ๆ ที่เคาน์เตอร์ (ต้นฉบับ) — เสียงเตือนถี่ยาวจะดังที่ Buzzer ในห้อง
   const playAlertChime = useCallback(() => {
     if (!soundEnabled) return;
     unlockAudio();

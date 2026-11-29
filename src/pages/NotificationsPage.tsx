@@ -17,29 +17,32 @@ import { NotificationRecord } from '../types/database';
 import { formatDateTimeThai, formatTimeThai } from '../utils/formatters';
 
 export const NotificationsPage: React.FC = () => {
-  const { audio, dashboardData, refreshDashboard, openConfirmModal } = useAppContext();
+  const { audio, dashboardData, refreshDashboard, acknowledgeAlert, openConfirmModal } =
+    useAppContext();
   const { showToast } = useToast();
 
   const cachedNotifs = getCachedRpc<{ notifications: NotificationRecord[] }>('getNotificationsList');
-  const [notifications, setNotifications] = useState<NotificationRecord[]>(
-    cachedNotifs?.notifications || []
+  const initialNotifs =
+    cachedNotifs?.notifications || dashboardData?.unreadNotifications || [];
+  const [notifications, setNotifications] = useState<NotificationRecord[]>(initialNotifs);
+  const [isLoading, setIsLoading] = useState<boolean>(
+    !cachedNotifs && initialNotifs.length === 0
   );
-  const [isLoading, setIsLoading] = useState<boolean>(!cachedNotifs);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [warnBefore10Min, setWarnBefore10Min] = useState<boolean>(() => {
-    const saved = localStorage.getItem('SRRU_WARN_BEFORE_10M');
+    const saved = localStorage.getItem('SSKRU_WARN_BEFORE_10M');
     return saved === null ? true : saved === 'true';
   });
   const [warnOnlyWithQueue, setWarnOnlyWithQueue] = useState<boolean>(() => {
-    const saved = localStorage.getItem('SRRU_WARN_ONLY_QUEUE');
+    const saved = localStorage.getItem('SSKRU_WARN_ONLY_QUEUE');
     return saved === null ? true : saved === 'true';
   });
 
   const handleToggleWarn10Min = () => {
     setWarnBefore10Min((prev) => {
       const next = !prev;
-      localStorage.setItem('SRRU_WARN_BEFORE_10M', String(next));
+      localStorage.setItem('SSKRU_WARN_BEFORE_10M', String(next));
       return next;
     });
   };
@@ -47,7 +50,7 @@ export const NotificationsPage: React.FC = () => {
   const handleToggleWarnQueue = () => {
     setWarnOnlyWithQueue((prev) => {
       const next = !prev;
-      localStorage.setItem('SRRU_WARN_ONLY_QUEUE', String(next));
+      localStorage.setItem('SSKRU_WARN_ONLY_QUEUE', String(next));
       return next;
     });
   };
@@ -75,25 +78,76 @@ export const NotificationsPage: React.FC = () => {
 
   const unreadList = notifications.filter((n) => n.notification_status === 'UNREAD');
   const waitingCount = dashboardData?.summary?.waitingGroupsCount || 0;
+  const [isAckingAll, setIsAckingAll] = useState<boolean>(false);
 
   const handleAlertInRoom = (n: NotificationRecord) => {
     audio.unlockAudio();
     audio.playAlertChime();
-    showToast(`ส่งสัญญาณแจ้งเตือนในห้อง ${n.room_id || ''} (ไฟกะพริบ + เสียง) แล้ว`, 'warning');
+    showToast(`ส่งสัญญาณแจ้งเตือน (Buzzer) ไปยังห้อง ${n.room_id || ''} แล้ว`, 'warning');
+    if (n.room_id) {
+      void apiService.triggerRoomAlert(n.room_id).catch(() => undefined);
+    }
   };
 
-  const handleAcknowledgeOne = async (notificationId: string) => {
-    try {
-      await apiService.acknowledgeNotification(notificationId);
-      showToast('รับทราบการแจ้งเตือนเรียบร้อยแล้ว', 'success');
-      await loadNotifications();
-      await refreshDashboard(false);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'ไม่สามารถรับทราบการแจ้งเตือนได้',
-        'error'
-      );
-    }
+  const handleAcknowledgeAll = () => {
+    if (unreadList.length === 0 || isAckingAll) return;
+    const targets = unreadList.map((n) => n.notification_id);
+    const targetSet = new Set(targets);
+    const prevList = notifications;
+
+    // 0ms Optimistic UI: เคลียร์รายการทั้งหมดทันทีโดยไม่ต้องรอ Google Sheet 2–3 วิ
+    setIsAckingAll(true);
+    setNotifications((prev) =>
+      prev.map((n) =>
+        targetSet.has(n.notification_id)
+          ? { ...n, notification_status: 'ACKNOWLEDGED' }
+          : n
+      )
+    );
+    showToast(`รับทราบการแจ้งเตือนทั้งหมด (${targets.length} รายการ) เรียบร้อยแล้ว`, 'success');
+
+    Promise.all(targets.map((id) => acknowledgeAlert(id)))
+      .then(() => {
+        void loadNotifications();
+        void refreshDashboard(false);
+      })
+      .catch((err) => {
+        setNotifications(prevList);
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถรับทราบการแจ้งเตือนทั้งหมดได้',
+          'error'
+        );
+      })
+      .finally(() => {
+        setIsAckingAll(false);
+      });
+  };
+
+  const handleAcknowledgeOne = (notificationId: string) => {
+    const prevList = notifications;
+
+    // 0ms Optimistic UI: ซ่อนการ์ดทันทีที่กด ไม่ต้องรอเซิร์ฟเวอร์!
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.notification_id === notificationId
+          ? { ...n, notification_status: 'ACKNOWLEDGED' }
+          : n
+      )
+    );
+    showToast('รับทราบการแจ้งเตือนเรียบร้อยแล้ว', 'success');
+
+    acknowledgeAlert(notificationId)
+      .then(() => {
+        void loadNotifications();
+        void refreshDashboard(false);
+      })
+      .catch((err) => {
+        setNotifications(prevList);
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถรับทราบการแจ้งเตือนได้',
+          'error'
+        );
+      });
   };
 
   const handleReturnKeyForNotification = (n: NotificationRecord) => {
@@ -150,8 +204,8 @@ export const NotificationsPage: React.FC = () => {
         <div className="flex items-stretch gap-3.5">
           <span className="w-1.5 rounded-full bg-primary shrink-0" />
           <div>
-            <h1 className="text-[28px] font-bold text-ink leading-tight">การแจ้งเตือน</h1>
-            <p className="text-[15px] text-ink-secondary mt-1">
+            <h1 className="text-[30px] font-bold text-ink leading-tight">การแจ้งเตือน</h1>
+            <p className="text-[16px] text-ink-secondary mt-1">
               ตรวจสอบการหมดเวลาห้องประชุม คิวรอ และตั้งค่าการแจ้งเตือนที่เคาน์เตอร์
             </p>
           </div>
@@ -184,60 +238,119 @@ export const NotificationsPage: React.FC = () => {
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
-                  <div className="text-[19px] font-bold text-ink">
+                  <div className="text-[20px] font-bold text-ink">
                     ขณะนี้ไม่มีการแจ้งเตือนค้างในระบบ
                   </div>
-                  <div className="text-[14.5px] text-ink-secondary">
-                    ห้องประชุมทุกห้องและอุปกรณ์เซนเซอร์อยู่ในสถานะปกติ
+                  <div className="text-[15.5px] text-ink-secondary mt-0.5">
+                    ห้องประชุมทั้ง 6 ห้องอยู่ในสถานะปกติ
                   </div>
                 </div>
               </div>
             ) : (
-              unreadList.map((n) => (
-                <div
-                  key={n.notification_id}
-                  className="bg-surface border-2 border-warning-border rounded-[24px] p-6 shadow-sm space-y-5"
-                >
-                  <div>
-                    <span className="inline-block px-3.5 py-1 rounded-full bg-warning-bg text-warning-text text-[13.5px] font-bold mb-2.5">
-                      {n.room_id ? `ห้อง ${n.room_id}` : 'แจ้งเตือนด่วน'} · {formatTimeThai(n.created_at)}
+              <div className="space-y-4">
+                {unreadList.length > 1 && (
+                  <div className="flex items-center justify-between gap-3 px-1">
+                    <span className="text-[15px] font-bold text-ink-secondary">
+                      ยังไม่ได้รับทราบ ({unreadList.length} รายการ)
                     </span>
-                    <h2 className="text-[22px] font-bold text-ink leading-snug">
-                      {n.title}
-                    </h2>
-                    <p className="text-[15.5px] text-ink-secondary mt-1">
-                      {n.message}
-                      {waitingCount > 0 ? ` · มีคิวรอ ${waitingCount} กลุ่ม` : ''}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
                       type="button"
-                      onClick={() => handleAlertInRoom(n)}
-                      className="h-12 px-4 rounded-xl bg-danger hover:bg-danger-hover text-white text-[15px] font-bold transition-colors"
+                      disabled={isAckingAll}
+                      onClick={() => void handleAcknowledgeAll()}
+                      className="h-9 px-4 rounded-xl bg-primary-light hover:bg-[#D5ECE0] text-[#144D32] text-[14px] font-bold transition-colors disabled:opacity-50"
                     >
-                      แจ้งในห้อง (ไฟ + เสียง)
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleAcknowledgeOne(n.notification_id)}
-                      className="h-12 px-4 rounded-xl border-2 border-primary bg-surface text-primary hover:bg-primary-light text-[15px] font-bold transition-colors"
-                    >
-                      รับทราบแล้ว
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleReturnKeyForNotification(n)}
-                      className="h-12 px-4 rounded-xl bg-primary hover:bg-primary-hover text-white text-[15px] font-bold transition-colors"
-                    >
-                      รับกุญแจคืนแล้ว
+                      {isAckingAll ? 'กำลังบันทึก...' : `รับทราบทั้งหมด (${unreadList.length})`}
                     </button>
                   </div>
-                </div>
-              ))
+                )}
+
+                {unreadList.map((n) => {
+                  const isRoomAvailableNotice =
+                    String(n.notification_type || '') === 'ROOM_AVAILABLE' ||
+                    String(n.title || '').includes('ว่างพร้อมให้บริการ');
+                  const matchedActiveRoom = (dashboardData?.rooms || []).find(
+                    (r) => r.room_id === n.room_id && Boolean(r.current_session_id)
+                  );
+
+                  if (isRoomAvailableNotice) {
+                    return (
+                      <div
+                        key={n.notification_id}
+                        className="bg-[#F4FBF7] border border-success-border rounded-[22px] p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#DCF3E6] text-[#145332] text-[13px] font-bold">
+                            <span className="w-2 h-2 rounded-full bg-primary" />
+                            อัปเดตห้องว่าง · {n.room_id || 'ชั้น 3'} · {formatTimeThai(n.created_at)}
+                          </span>
+                          <h2 className="text-[19px] font-bold text-ink leading-snug">
+                            {n.title}
+                          </h2>
+                          <p className="text-[14.5px] text-ink-secondary">
+                            {n.message}
+                            {waitingCount > 0 ? ` · มีคิวรอ ${waitingCount} กลุ่ม` : ''}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleAcknowledgeOne(n.notification_id)}
+                          className="h-11 px-5 rounded-xl bg-primary hover:bg-primary-hover text-white text-[15px] font-bold transition-colors shrink-0 shadow-sm"
+                        >
+                          รับทราบแล้ว
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={n.notification_id}
+                      className="bg-surface border-2 border-warning-border rounded-[22px] p-5 shadow-sm space-y-4"
+                    >
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-warning-bg text-warning-text text-[13px] font-bold">
+                          แจ้งเตือนด่วน · {n.room_id ? `ห้อง ${n.room_id}` : 'ระบบ'} ·{' '}
+                          {formatTimeThai(n.created_at)}
+                        </span>
+                        <h2 className="text-[20px] font-bold text-ink leading-snug">{n.title}</h2>
+                        <p className="text-[15px] text-ink-secondary">
+                          {n.message}
+                          {waitingCount > 0 ? ` · มีคิวรอ ${waitingCount} กลุ่ม` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {matchedActiveRoom && (
+                          <button
+                            type="button"
+                            onClick={() => handleReturnKeyForNotification(n)}
+                            className="h-11 px-5 rounded-xl bg-primary hover:bg-primary-hover text-white text-[15px] font-bold transition-colors shadow-sm"
+                          >
+                            รับกุญแจคืนแล้ว
+                          </button>
+                        )}
+                        {matchedActiveRoom && (
+                          <button
+                            type="button"
+                            onClick={() => handleAlertInRoom(n)}
+                            className="h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[15px] font-bold transition-colors"
+                          >
+                            ส่งเสียงเตือนในห้อง (Buzzer)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleAcknowledgeOne(n.notification_id)}
+                          className="h-11 px-4 rounded-xl border border-line-strong bg-surface text-ink-secondary hover:bg-subtle hover:text-ink text-[15px] font-semibold transition-colors"
+                        >
+                          รับทราบ
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
 
             {/* Past Notifications History */}
@@ -262,11 +375,11 @@ export const NotificationsPage: React.FC = () => {
                       className="py-4 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="text-[16px] font-bold text-ink">
+                        <div className="text-[17px] font-bold text-ink">
                           {n.room_id ? `[${n.room_id}] ` : ''}
                           {n.title}
                         </div>
-                        <div className="text-[14.5px] text-ink-secondary mt-0.5">
+                        <div className="text-[15px] text-ink-secondary mt-0.5">
                           {n.message} · {formatDateTimeThai(n.created_at)}
                         </div>
                       </div>
@@ -293,9 +406,11 @@ export const NotificationsPage: React.FC = () => {
             <div className="divide-y divide-line">
               <div className="py-4 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[16px] font-bold text-ink">เตือนก่อนหมด 10 นาที</div>
-                  <div className="text-[13.5px] text-ink-secondary">
-                    แจ้งเตือนล่วงหน้าก่อนครบกำหนดเวลาใช้งาน
+                  <div className="text-[17px] font-bold text-ink">
+                    เตือนก่อนหมดเวลา 20 นาที (ไฟสีเหลือง)
+                  </div>
+                  <div className="text-[14.5px] text-ink-secondary mt-0.5">
+                    แจ้งเตือนล่วงหน้าพร้อมแสดงไฟสีเหลืองให้นักศึกษาเตรียมเก็บของ
                   </div>
                 </div>
                 <button
@@ -317,9 +432,11 @@ export const NotificationsPage: React.FC = () => {
 
               <div className="py-4 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[16px] font-bold text-ink">เตือนเฉพาะเมื่อมีคิวรอ</div>
-                  <div className="text-[13.5px] text-ink-secondary">
-                    หากไม่มีกลุ่มรอคิว ให้ใช้ต่อได้จนถึง 16:00 น.
+                  <div className="text-[17px] font-bold text-ink">
+                    แจ้งเตือนอัปเดตสถานะเมื่อห้องว่าง
+                  </div>
+                  <div className="text-[14.5px] text-ink-secondary mt-0.5">
+                    แจ้งเตือนทันทีเมื่อรับกุญแจคืนและห้องกลับมาว่างพร้อมให้บริการ
                   </div>
                 </div>
                 <button
@@ -341,8 +458,8 @@ export const NotificationsPage: React.FC = () => {
 
               <div className="py-4 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[16px] font-bold text-ink">เสียงเตือนที่เคาน์เตอร์</div>
-                  <div className="text-[13.5px] text-ink-secondary">
+                  <div className="text-[17px] font-bold text-ink">เสียงเตือนที่เคาน์เตอร์</div>
+                  <div className="text-[14.5px] text-ink-secondary mt-0.5">
                     ส่งเสียงกระดิ่งเมื่อมีการแจ้งเตือนใหม่เข้ามา
                   </div>
                 </div>

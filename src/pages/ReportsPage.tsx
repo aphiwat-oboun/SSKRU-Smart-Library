@@ -9,20 +9,20 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Bell,
-  Bot,
   Calendar,
   Clock,
   FileSpreadsheet,
   FileText,
   Printer,
   RefreshCw,
-  Trophy
+  Trophy,
+  Users
 } from 'lucide-react';
 import { ErrorState } from '../components/common/StateBoxes';
 import { ReportSummarySkeleton } from '../components/skeleton/Skeletons';
 import { useAppContext } from '../hooks/useAppContext';
 import { useToast } from '../hooks/useToast';
-import { apiService } from '../services/apiClient';
+import { apiService, getCachedRpc } from '../services/apiClient';
 import {
   AnalyticsReportResponse,
   RoomBreakdownStat,
@@ -31,6 +31,7 @@ import {
 
 type UsageHistoryRow = UsageHistoryResponse['sessions'][number];
 import { formatDurationHoursMinutes } from '../utils/formatters';
+import { decodeSskruStudentId } from '../utils/sskruStudentId';
 
 function escapeCsvCell(val: string | number | undefined | null): string {
   const s = String(val ?? '');
@@ -67,13 +68,57 @@ export const ReportsPage: React.FC = () => {
   const [floorId, setFloorId] = useState<string>('ALL');
   const [roomId, setRoomId] = useState<string>('ALL');
 
-  const [report, setReport] = useState<AnalyticsReportResponse | null>(null);
-  const [historyRows, setHistoryRows] = useState<UsageHistoryRow[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const cachedReport = getCachedRpc<AnalyticsReportResponse>('getAnalyticsReport');
+  const cachedHist = getCachedRpc<UsageHistoryResponse>('getUsageHistory');
+  const [report, setReport] = useState<AnalyticsReportResponse | null>(cachedReport || null);
+  const [historyRows, setHistoryRows] = useState<UsageHistoryRow[]>(cachedHist?.sessions || []);
+  const [isLoading, setIsLoading] = useState<boolean>(!cachedReport);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const studentRanking = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        student_id: string;
+        year_label: string;
+        program_label: string;
+        faculty_name: string;
+        major_name: string;
+        count: number;
+        totalSeconds: number;
+      }
+    >();
+    for (const sess of historyRows) {
+      const dur = Number(sess.duration_seconds) || 0;
+      for (const rawId of sess.student_ids || []) {
+        const sid = String(rawId || '').trim();
+        if (!sid) continue;
+        const dec = decodeSskruStudentId(sid);
+        const cur = map.get(sid) || {
+          student_id: sid,
+          year_label: dec ? dec.yearLabel : '-',
+          program_label: dec?.programLabel || 'ภาคปกติ',
+          faculty_name:
+            (dec && dec.status !== 'INVALID_PROGRAM' && dec.facultyName) || '-',
+          major_name:
+            (dec && dec.status !== 'INVALID_PROGRAM' && dec.majorName) || '-',
+          count: 0,
+          totalSeconds: 0
+        };
+        cur.count += 1;
+        cur.totalSeconds += dur;
+        map.set(sid, cur);
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || b.totalSeconds - a.totalSeconds
+    );
+  }, [historyRows]);
+
   const loadReports = useCallback(async () => {
-    setIsLoading(true);
+    if (!getCachedRpc('getAnalyticsReport')) {
+      setIsLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [res, histRes] = await Promise.all([
@@ -421,15 +466,15 @@ export const ReportsPage: React.FC = () => {
             </div>
 
             <div className="bg-surface border border-line rounded-2xl p-5 shadow-sm flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-warning-bg text-warning-text flex items-center justify-center shrink-0">
-                <Bot className="w-6 h-6" />
+              <div className="w-12 h-12 rounded-xl bg-emerald-100 text-primary flex items-center justify-center shrink-0">
+                <Users className="w-6 h-6" />
               </div>
               <div>
                 <div className="text-[13.5px] font-semibold text-ink-secondary">
-                  จบอัตโนมัติ (AUTO_EMPTY)
+                  นักศึกษาที่ใช้บริการ (ไม่ซ้ำรหัส)
                 </div>
                 <div className="text-2xl font-bold text-ink">
-                  {Number(report.autoEmptyCount) || 0} ครั้ง
+                  {studentRanking.length} คน
                 </div>
               </div>
             </div>
@@ -471,9 +516,6 @@ export const ReportsPage: React.FC = () => {
                       เวลาเฉลี่ยต่อรอบ
                     </th>
                     <th className="px-4 py-3 whitespace-nowrap">
-                      จบด้วย AUTO_EMPTY
-                    </th>
-                    <th className="px-4 py-3 whitespace-nowrap">
                       แจ้งเตือนเกิน 3 ชม.
                     </th>
                   </tr>
@@ -503,9 +545,6 @@ export const ReportsPage: React.FC = () => {
                         {formatDurationHoursMinutes(r.avg_duration_seconds)}
                       </td>
                       <td className="px-4 py-3.5">
-                        {Number(r.auto_empty_count) || 0} ครั้ง
-                      </td>
-                      <td className="px-4 py-3.5">
                         {Number(r.overdue_alert_count) || 0} ครั้ง
                       </td>
                     </tr>
@@ -514,6 +553,59 @@ export const ReportsPage: React.FC = () => {
               </table>
             </div>
           </div>
+
+          {/* Student Usage Ranking Table (PDPA-Safe: Auto-Decoded from 10-Digit ID) */}
+          {studentRanking.length > 0 && (
+            <div>
+              <h3 className="text-base font-bold text-ink mb-3">
+                ตารางจัดอันดับนักศึกษาที่ใช้ห้องบ่อยที่สุด (ถอดรหัสจากรหัส 10 หลัก · ไม่เก็บชื่อ)
+              </h3>
+              <div className="w-full overflow-x-auto border border-line rounded-xl">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="bg-subtle text-ink-secondary text-[13px] font-semibold border-b border-line">
+                      <th className="px-4 py-3 whitespace-nowrap text-center w-16">อันดับ</th>
+                      <th className="px-4 py-3 whitespace-nowrap">รหัสนักศึกษา</th>
+                      <th className="px-4 py-3 whitespace-nowrap">ชั้นปี / ภาค</th>
+                      <th className="px-4 py-3 whitespace-nowrap">คณะ / วิทยาลัย</th>
+                      <th className="px-4 py-3 whitespace-nowrap">สาขาวิชา</th>
+                      <th className="px-4 py-3 whitespace-nowrap text-right">จำนวนครั้ง</th>
+                      <th className="px-4 py-3 whitespace-nowrap text-right">เวลารวมทั้งหมด</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {studentRanking.slice(0, 15).map((st, idx) => (
+                      <tr
+                        key={st.student_id}
+                        className="border-b border-line last:border-b-0 hover:bg-slate-50"
+                      >
+                        <td className="px-4 py-3.5 font-bold text-primary text-center">
+                          #{idx + 1}
+                        </td>
+                        <td className="px-4 py-3.5 font-bold text-ink tabular-nums">
+                          {st.student_id}
+                        </td>
+                        <td className="px-4 py-3.5 text-ink">
+                          <span className="font-semibold">{st.year_label}</span>
+                          <span className="text-xs text-ink-secondary ml-1.5">
+                            ({st.program_label})
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 font-medium text-ink">{st.faculty_name}</td>
+                        <td className="px-4 py-3.5 text-ink-secondary">{st.major_name}</td>
+                        <td className="px-4 py-3.5 text-right font-bold text-primary">
+                          {st.count} ครั้ง
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-semibold text-ink">
+                          {formatDurationHoursMinutes(st.totalSeconds)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

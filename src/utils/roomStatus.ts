@@ -41,8 +41,8 @@ const STATUS_MAP: Record<RoomStatus, RoomStatusMeta> = {
   MAINTENANCE: {
     label: 'ปิดปรับปรุง',
     fullLabel: 'ปิดปรับปรุง',
-    badgeClass: 'bg-slate-200 text-slate-700',
-    cardBorderClass: 'border border-line bg-subtle opacity-85'
+    badgeClass: 'bg-amber-100 text-amber-800 border border-amber-300',
+    cardBorderClass: 'border-2 border-amber-300 bg-amber-50/40'
   }
 };
 

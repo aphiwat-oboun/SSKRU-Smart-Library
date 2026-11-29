@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * SRC/TYPES/API.TS — Strict RPC Action Names, Envelopes & Response Types
- * System: Library Room Monitoring & Smart Alert (SRRU Smart Library)
+ * System: Library Room Monitoring & Smart Alert (SSKRU Smart Library)
  * ============================================================================
  */
 
@@ -35,12 +35,16 @@ export type RpcAction =
   | 'getRoomDetail'
   | 'setRoomStatus'
   | 'createRoom'
+  | 'updateRoom'
+  | 'deleteRoom'
   | 'getStudentsMaster'
   | 'registerStudentAndCard'
   | 'verifyStudentCardForSession'
   | 'getStudentDetailAndHistory'
   | 'startRoomSession'
   | 'checkoutSessionMember'
+  | 'extendRoomSession'
+  | 'triggerRoomAlert'
   | 'endRoomSession'
   | 'getUsageHistory'
   | 'getWaitingGroups'
@@ -204,6 +208,18 @@ export interface StartSessionPayload {
   room_id: string;
   waiting_id: string;
   idempotency_key: string;
+  client_start_time?: string;
+  member_count?: number;
+  decoded_meta?: {
+    year_level: number;
+    year_label?: string;
+    status_type?: 'ACTIVE' | 'EXTENDED' | 'ALUMNI';
+    program: string;
+    major_code: string;
+    major_name: string;
+    faculty_name: string;
+    section: string;
+  };
   members: StartSessionMemberInput[];
 }
 

@@ -77,7 +77,7 @@ export class ApiError extends Error {
   }
 }
 
-const AUTH_TOKEN_KEY = 'SRRU_LIB_AUTH_TOKEN';
+const AUTH_TOKEN_KEY = 'SSKRU_LIB_AUTH_TOKEN';
 const inFlightPromises = new Map<string, Promise<unknown>>();
 const rpcMemoryCache = new Map<string, unknown>();
 
@@ -96,7 +96,7 @@ export function getCachedRpc<TData>(action: RpcAction): TData | null {
     return rpcMemoryCache.get(action) as TData;
   }
   try {
-    const raw = sessionStorage.getItem(`SRRU_RPC_CACHE_${action}`);
+    const raw = sessionStorage.getItem(`SSKRU_RPC_CACHE_${action}`);
     if (raw) {
       const parsed = JSON.parse(raw) as TData;
       rpcMemoryCache.set(action, parsed);
@@ -112,7 +112,7 @@ function writeCachedRpc(action: RpcAction, data: unknown): void {
   if (!CACHEABLE_READ_ACTIONS.has(action)) return;
   rpcMemoryCache.set(action, data);
   try {
-    sessionStorage.setItem(`SRRU_RPC_CACHE_${action}`, JSON.stringify(data));
+    sessionStorage.setItem(`SSKRU_RPC_CACHE_${action}`, JSON.stringify(data));
   } catch {
     // Ignore quota errors
   }
@@ -329,6 +329,25 @@ export const apiService = {
     return callRpc<RoomSnapshot>('createRoom', payload, 'create_room');
   },
 
+  updateRoom(payload: {
+    room_id: string;
+    room_name: string;
+    floor_id: 'FL3' | 'FL5';
+    description?: string;
+    capacity: number;
+    device_id?: string;
+  }): Promise<RoomSnapshot> {
+    return callRpc<RoomSnapshot>('updateRoom', payload, `update_room_${payload.room_id}`);
+  },
+
+  deleteRoom(roomId: string): Promise<{ deleted: boolean; room_id: string }> {
+    return callRpc<{ deleted: boolean; room_id: string }>(
+      'deleteRoom',
+      { room_id: roomId },
+      `delete_room_${roomId}`
+    );
+  },
+
   getStudentsMaster(): Promise<{ students: StudentMasterRecord[] }> {
     return callRpc<{ students: StudentMasterRecord[] }>('getStudentsMaster', {}, 'load_students');
   },
@@ -411,6 +430,26 @@ export const apiService = {
 
   getNotificationsList(): Promise<{ notifications: NotificationRecord[] }> {
     return callRpc<{ notifications: NotificationRecord[] }>('getNotificationsList', {}, 'load_notifs');
+  },
+
+  extendRoomSession(
+    sessionId: string,
+    roomId: string,
+    clientStartTime?: string
+  ): Promise<{ session_id: string; room_id: string; session_start_time: string }> {
+    return callRpc<{ session_id: string; room_id: string; session_start_time: string }>(
+      'extendRoomSession',
+      { session_id: sessionId, room_id: roomId, client_start_time: clientStartTime },
+      `extend_${roomId}_${Date.now()}`
+    );
+  },
+
+  triggerRoomAlert(roomId: string): Promise<{ room_id: string; alert_nonce: string }> {
+    return callRpc<{ room_id: string; alert_nonce: string }>(
+      'triggerRoomAlert',
+      { room_id: roomId },
+      `alert_${roomId}_${Date.now()}`
+    );
   },
 
   acknowledgeNotification(notificationId: string): Promise<NotificationRecord> {

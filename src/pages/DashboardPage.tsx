@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarDays,
@@ -17,7 +17,8 @@ import {
   RefreshCw,
   RotateCcw,
   Users,
-  Wrench
+  Wrench,
+  Zap
 } from 'lucide-react';
 import { EmptyState, ErrorState } from '../components/common/StateBoxes';
 import { RoomCard } from '../components/dashboard/RoomCard';
@@ -26,14 +27,19 @@ import { RoomCardsSkeleton } from '../components/skeleton/Skeletons';
 import { useAppContext } from '../hooks/useAppContext';
 import { useToast } from '../hooks/useToast';
 import { apiService } from '../services/apiClient';
-import { FloorId, RoomSnapshot } from '../types/database';
+import { RoomSnapshot } from '../types/database';
 import { formatTimeThai } from '../utils/formatters';
 import {
   isPastLibraryClosingTime,
   LIBRARY_CLOSING_LABEL
 } from '../utils/libraryHours';
-
-type FloorTab = FloorId | 'ALL';
+import {
+  computeSessionTimer,
+  isDemoFastMode,
+  MAX_STUDENTS_PER_ROOM,
+  PRE_END_WARNING_MINUTES,
+  setDemoFastMode
+} from '../utils/sessionTimer';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -53,23 +59,69 @@ export const DashboardPage: React.FC = () => {
     openConfirmModal
   } = useAppContext();
 
-  // Default to ALL so rooms are immediately visible on first glance
-  const [selectedFloor, setSelectedFloor] = useState<FloorTab>('ALL');
-
   const rooms = dashboardData?.rooms || [];
   const unreadNotifications = dashboardData?.unreadNotifications || [];
   const recentActivities = dashboardData?.recentActivities || [];
   const waitingCount = dashboardData?.summary?.waitingGroupsCount || 0;
+  const alerted20mSessionsRef = useRef<Set<string>>(new Set());
+  const [demoFast, setDemoFastState] = useState<boolean>(() => isDemoFastMode());
 
-  const filteredRooms = useMemo(
-    () =>
-      rooms.filter((r) =>
-        selectedFloor === 'ALL' ? true : r.floor_id === selectedFloor
-      ),
-    [rooms, selectedFloor]
-  );
+  const handleToggleDemoFast = () => {
+    const next = !demoFast;
+    setDemoFastMode(next);
+    setDemoFastState(next);
+    alerted20mSessionsRef.current.clear();
+    showToast(
+      next
+        ? '⚡ เปิดโหมดพรีเซนต์ (เข้าห้อง 10 วิ · ใช้งาน 30 วิ · เตือนไฟเหลือง 15 วิสุดท้าย) ตรงกับ Wokwi/ESP32 แล้ว'
+        : 'กลับมาใช้โหมดเวลาจริง (เข้าห้อง 10 นาที · ใช้งาน 3 ชม. · เตือนก่อนหมด 20 นาที) แล้ว',
+      next ? 'warning' : 'info'
+    );
+  };
 
   const isPastClosing = isPastLibraryClosingTime();
+
+  // Rooms in WARNING_20M (<= 20 min remaining -> yellow alert) or OVERTIME
+  const nearEndRooms = useMemo(
+    () =>
+      rooms.filter((r) => {
+        const occupied =
+          Boolean(r.current_session_id) &&
+          (r.room_status === 'OCCUPIED' || r.room_status === 'WARNING');
+        if (!occupied) return false;
+        const t = computeSessionTimer(r.session_start_time, r.elapsed_seconds);
+        return t.phase === 'WARNING_20M';
+      }),
+    [rooms]
+  );
+
+  // Automatic 20-minute pre-end warning notification (Toast + Sound once per session)
+  useEffect(() => {
+    const checkPreEndAlerts = () => {
+      const warnEnabled = localStorage.getItem('SSKRU_WARN_BEFORE_10M') !== 'false';
+      if (!warnEnabled) return;
+      for (const r of rooms) {
+        const occupied =
+          Boolean(r.current_session_id) &&
+          (r.room_status === 'OCCUPIED' || r.room_status === 'WARNING');
+        if (!occupied || !r.current_session_id) continue;
+        const t = computeSessionTimer(r.session_start_time, r.elapsed_seconds);
+        if (t.phase === 'WARNING_20M' && !alerted20mSessionsRef.current.has(r.current_session_id)) {
+          alerted20mSessionsRef.current.add(r.current_session_id);
+          audio.playAlertChime();
+          showToast(
+            t.isDemoFast
+              ? `⚠️ ${r.room_name} เหลือเวลาอีก ${t.usageRemainingSeconds} วินาที (โหมดพรีเซนต์ · ไฟสีเหลืองเตือนเก็บของ)`
+              : `⚠️ ${r.room_name} เหลือเวลาอีก ${t.usageRemainingMinutes} นาที (เตือนล่วงหน้า ${PRE_END_WARNING_MINUTES} น.) กรุณาแจ้งเตรียมเก็บของ`,
+            'warning'
+          );
+        }
+      }
+    };
+    checkPreEndAlerts();
+    const id = window.setInterval(checkPreEndAlerts, demoFast ? 1000 : 15000);
+    return () => window.clearInterval(id);
+  }, [rooms, audio, showToast, demoFast]);
 
   // KPI summary counts for the 4 top cards
   const availableCount = rooms.filter((r) => (r.effective_status || r.room_status) === 'AVAILABLE').length;
@@ -98,21 +150,72 @@ export const DashboardPage: React.FC = () => {
     [rooms, isPastClosing]
   );
 
-  // Pick the top urgent room or unread notification for the "ต้องดำเนินการ" panel
-  const urgentRoom = overdueRooms[0] || null;
+  // Pick the top urgent room (overdue OR within 20-min yellow warning) or unread notification
+  const urgentRoom = overdueRooms[0] || nearEndRooms[0] || null;
+  const isUrgentNearEnd = Boolean(!overdueRooms[0] && nearEndRooms[0]);
   const topNotification = unreadNotifications[0] || null;
 
   const currentTimeShort = dashboardData?.serverTime
     ? formatTimeThai(dashboardData.serverTime).replace(' น.', '')
     : formatTimeThai(new Date().toISOString()).replace(' น.', '');
 
-  const handleSendRoomAlert = (roomName: string, notificationId?: string) => {
+  const alertCooldownMapRef = useRef<Record<string, number>>({});
+  const ALERT_COOLDOWN_MS = 10000; // ป้องกันกดสแปมปุ่มแจ้งเตือน (คูลดาวน์ 10 วินาที/ห้อง)
+
+  const handleSendRoomAlert = (roomName: string, roomId?: string, notificationId?: string) => {
+    const key = roomId || roomName;
+    const now = Date.now();
+    const lastSent = alertCooldownMapRef.current[key] || 0;
+    const remainSec = Math.ceil((ALERT_COOLDOWN_MS - (now - lastSent)) / 1000);
+    if (remainSec > 0) {
+      showToast(`ส่งสัญญาณเตือน ${roomName} ไปแล้ว กรุณารออีก ${remainSec} วินาที`, 'info');
+      return;
+    }
+    alertCooldownMapRef.current[key] = now;
+
     audio.unlockAudio();
     audio.playAlertChime();
-    showToast(`ส่งสัญญาณแจ้งเตือนไปยัง ${roomName} เรียบร้อยแล้ว`, 'warning');
+    showToast(`ส่งสัญญาณแจ้งเตือน (Buzzer) ไปยัง ${roomName} เรียบร้อยแล้ว`, 'warning');
+    if (roomId) {
+      void apiService.triggerRoomAlert(roomId).catch(() => undefined);
+    }
     if (notificationId) {
       void acknowledgeAlert(notificationId);
     }
+  };
+
+  const handleExtendSession = (room: RoomSnapshot) => {
+    if (!room.current_session_id) return;
+    if (waitingCount > 0) {
+      showToast(`ไม่สามารถต่อเวลาได้ เนื่องจากมีคิวรอใช้ห้อง ${waitingCount} กลุ่ม`, 'warning');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const rollback = optimisticUpdateRoom(
+      room.room_id,
+      (r) => ({
+        ...r,
+        room_status: 'OCCUPIED',
+        effective_status: 'OCCUPIED',
+        session_start_time: nowIso,
+        elapsed_seconds: 0
+      })
+    );
+    alerted20mSessionsRef.current.delete(room.current_session_id);
+    showToast(`ต่อเวลาใช้งาน ${room.room_name} เรียบร้อยแล้ว (ไม่มีคิวรอ)`, 'success');
+
+    apiService
+      .extendRoomSession(room.current_session_id, room.room_id, nowIso)
+      .then(() => {
+        void refreshDashboard(false);
+      })
+      .catch((err) => {
+        rollback();
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถต่อเวลาใช้งานได้',
+          'error'
+        );
+      });
   };
 
   const handleReturnKey = (room: RoomSnapshot) => {
@@ -143,7 +246,12 @@ export const DashboardPage: React.FC = () => {
           }),
           { roomName: room.room_name, type: 'SESSION_END' }
         );
-        showToast(`รับคืนกุญแจ ${room.room_name} เรียบร้อยแล้ว`, 'success');
+        showToast(
+          waitingCount > 0
+            ? `✅ อัปเดตสถานะ: ${room.room_name} ว่างพร้อมให้บริการแล้ว! (มีคิวรอ ${waitingCount} กลุ่ม)`
+            : `✅ อัปเดตสถานะ: ${room.room_name} ว่างพร้อมให้บริการแล้ว`,
+          'success'
+        );
 
         // Sync with Google Sheets in the background
         apiService
@@ -192,6 +300,34 @@ export const DashboardPage: React.FC = () => {
                   className={`w-4 h-4 ${isRefreshingDashboard ? 'animate-spin' : ''}`}
                 />
                 <span>{isRefreshingDashboard ? 'กำลังซิงค์...' : 'รีเฟรช'}</span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={demoFast}
+                onClick={handleToggleDemoFast}
+                className="inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full bg-surface border border-line hover:border-primary/40 transition-colors shadow-sm"
+                title="สลับโหมดเร่งเวลา 40 วิ ให้ตรงกับ Wokwi/ESP32 DEMO_FAST_MODE"
+              >
+                <span className="inline-flex items-center gap-1 text-[13px] font-bold text-ink">
+                  <Zap
+                    className={`w-3.5 h-3.5 ${
+                      demoFast ? 'text-amber-500 fill-amber-400' : 'text-ink-muted'
+                    }`}
+                  />
+                  <span>{demoFast ? 'โหมดพรีเซนต์ (40 วิ)' : 'โหมดพรีเซนต์'}</span>
+                </span>
+                <span
+                  className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                    demoFast ? 'bg-amber-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                      demoFast ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
               </button>
             </div>
           </div>
@@ -346,48 +482,19 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Floor Filter Tabs (Horizontal scroll-safe on narrow phones) */}
-      {rooms.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {(
-            [
-              { id: 'ALL', label: `ทุกชั้น (${rooms.length} ห้อง)` },
-              {
-                id: 'FL3',
-                label: `ชั้น 3 (${rooms.filter((r) => r.floor_id === 'FL3').length} ห้อง)`
-              },
-              {
-                id: 'FL5',
-                label: `ชั้น 5 (${rooms.filter((r) => r.floor_id === 'FL5').length} ห้อง)`
-              }
-            ] as Array<{ id: FloorTab; label: string }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSelectedFloor(tab.id)}
-              className={`h-9 sm:h-10 px-4 rounded-full text-[14px] sm:text-[15px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-                selectedFloor === tab.id
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'bg-surface border border-line text-ink-secondary hover:text-ink hover:border-primary/40'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Main 2-Column Layout: Room Cards (Grouped by Floor) + Right Action Panel */}
+      {/* Main 2-Column Layout: Fixed Floor 3 (6 Rooms) + Right Action Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-        {/* Left/Main Column (8 cols): Outer White Panel with Illustrated Room Cards */}
-        <div className="xl:col-span-8 bg-surface border border-line rounded-[24px] p-5 sm:p-6 shadow-sm space-y-6 h-full flex flex-col">
-          <div className="flex items-center justify-between gap-3">
+        {/* Left/Main Column (8 cols): Outer White Panel with Fixed Floor 3 Rooms */}
+        <div className="xl:col-span-8 bg-surface border border-line rounded-[24px] p-5 sm:p-6 shadow-sm space-y-5 h-full flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="w-1.5 h-6 rounded-full bg-primary inline-block" />
               <h2 className="text-[20px] font-bold text-ink">
-                สถานะห้องประชุมทั้งหมด
+                ชั้น 3 · ห้องประชุมทั้งหมด
               </h2>
+              <span className="px-2.5 py-0.5 rounded-full bg-primary-light text-primary text-[13px] font-bold">
+                {rooms.length} ห้อง · จุสูงสุด {MAX_STUDENTS_PER_ROOM} คน
+              </span>
             </div>
             <button
               type="button"
@@ -399,7 +506,7 @@ export const DashboardPage: React.FC = () => {
             </button>
           </div>
 
-          {isDashboardLoading && !dashboardData && <RoomCardsSkeleton count={4} />}
+          {isDashboardLoading && !dashboardData && <RoomCardsSkeleton count={6} />}
 
           {!isDashboardLoading && dashboardError && !dashboardData && (
             <ErrorState
@@ -408,69 +515,25 @@ export const DashboardPage: React.FC = () => {
             />
           )}
 
-          {dashboardData && filteredRooms.length === 0 && (
+          {dashboardData && rooms.length === 0 && (
             <EmptyState
-              title="ยังไม่มีข้อมูลห้องในชั้นที่เลือก"
+              title="ยังไม่มีข้อมูลห้องประชุม"
               description="ตรวจสอบการตั้งค่าฐานข้อมูลหรือเพิ่มห้องในเมนูจัดการห้อง"
             />
           )}
 
-          {dashboardData && filteredRooms.length > 0 && selectedFloor === 'ALL' && (
-            <div className="space-y-6">
-              {(
-                [
-                  {
-                    floorId: 'FL3' as FloorId,
-                    title: 'ชั้น 3 · ห้องประชุมเล็ก',
-                    list: filteredRooms.filter((r) => r.floor_id === 'FL3')
-                  },
-                  {
-                    floorId: 'FL5' as FloorId,
-                    title: 'ชั้น 5 · ห้องประชุมใหญ่',
-                    list: filteredRooms.filter((r) => r.floor_id === 'FL5')
-                  }
-                ]
-              )
-                .filter((group) => group.list.length > 0)
-                .map((group) => (
-                  <section key={group.floorId} className="space-y-3">
-                    <div className="flex items-center gap-2.5">
-                      <h2 className="text-[17px] font-bold text-ink">
-                        {group.title}
-                      </h2>
-                      <span className="px-2.5 py-0.5 rounded-full bg-primary-light text-primary text-[13px] font-bold">
-                        {group.list.length} ห้อง
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {group.list.map((room) => (
-                        <RoomCard
-                          key={room.room_id}
-                          room={room}
-                          waitingCount={waitingCount}
-                          onOpenDetail={openRoomDetailModal}
-                          onIssueKey={(roomId) => openStartSessionModal(roomId)}
-                          onAlertRoom={(r) => handleSendRoomAlert(r.room_name)}
-                          onReturnKey={handleReturnKey}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
-            </div>
-          )}
-
-          {dashboardData && filteredRooms.length > 0 && selectedFloor !== 'ALL' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredRooms.map((room) => (
+          {dashboardData && rooms.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+              {rooms.map((room) => (
                 <RoomCard
                   key={room.room_id}
                   room={room}
                   waitingCount={waitingCount}
                   onOpenDetail={openRoomDetailModal}
                   onIssueKey={(roomId) => openStartSessionModal(roomId)}
-                  onAlertRoom={(r) => handleSendRoomAlert(r.room_name)}
+                  onAlertRoom={(r) => handleSendRoomAlert(r.room_name, r.room_id)}
                   onReturnKey={handleReturnKey}
+                  onExtendSession={handleExtendSession}
                 />
               ))}
             </div>
@@ -481,23 +544,28 @@ export const DashboardPage: React.FC = () => {
         <div className="xl:col-span-4 flex flex-col gap-5">
           {/* 1. Urgent Action / Notification Card (ต้องดำเนินการ) */}
           {urgentRoom || topNotification ? (
-            <div className="bg-surface border-2 border-warning-border rounded-[20px] p-6 shadow-sm space-y-4">
+            <div className="bg-[#FFFDF2] border-2 border-amber-400 rounded-[20px] p-6 shadow-sm space-y-4">
               <div>
-                <span className="inline-block px-3.5 py-1 rounded-full bg-warning-bg text-warning-text text-[13px] font-bold mb-2.5">
-                  ต้องดำเนินการ
+                <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[13px] font-bold mb-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                  <span>{isUrgentNearEnd ? 'เตือนล่วงหน้า 20 นาที (ไฟสีเหลือง)' : 'ต้องดำเนินการ'}</span>
                 </span>
                 <h2 className="text-[20px] font-bold text-ink leading-snug">
                   {urgentRoom
-                    ? isPastClosing
-                      ? `${urgentRoom.room_name} เลยเวลาปิด (${LIBRARY_CLOSING_LABEL})`
-                      : `${urgentRoom.room_name} หมดเวลา`
+                    ? isUrgentNearEnd
+                      ? `${urgentRoom.room_name} ใกล้หมดเวลา (เตรียมเก็บของ)`
+                      : isPastClosing
+                        ? `${urgentRoom.room_name} เลยเวลาปิด (${LIBRARY_CLOSING_LABEL})`
+                        : `${urgentRoom.room_name} หมดเวลา`
                     : topNotification?.title}
                 </h2>
                 <p className="text-[15px] text-ink-secondary mt-1">
                   {urgentRoom
-                    ? isPastClosing
-                      ? `มี ${overdueRooms.length} ห้องที่ยังไม่คืนกุญแจหลังเวลาปิดห้องสมุด กรุณาแจ้งให้นักศึกษาออกและรับคืนกุญแจ`
-                      : `มีคิวรอ ${waitingCount} กลุ่ม · แจ้งผู้ใช้งานหรือรับคืนกุญแจ`
+                    ? isUrgentNearEnd
+                      ? `เหลือเวลาใช้งานไม่เกิน ${PRE_END_WARNING_MINUTES} นาที กรุณาแจ้งให้นักศึกษาเตรียมเก็บของและคืนกุญแจ`
+                      : isPastClosing
+                        ? `มี ${overdueRooms.length} ห้องที่ยังไม่คืนกุญแจหลังเวลาปิดห้องสมุด กรุณาแจ้งให้นักศึกษาออกและรับคืนกุญแจ`
+                        : `ครบเวลาใช้งาน 3 ชั่วโมงแล้ว · แจ้งผู้ใช้งานหรือรับคืนกุญแจ`
                     : topNotification?.message}
                 </p>
               </div>
@@ -508,6 +576,7 @@ export const DashboardPage: React.FC = () => {
                   onClick={() =>
                     handleSendRoomAlert(
                       urgentRoom?.room_name || topNotification?.room_id || 'ห้องประชุม',
+                      urgentRoom?.room_id || topNotification?.room_id,
                       topNotification?.notification_id
                     )
                   }

@@ -12,7 +12,7 @@ export const Topbar: React.FC = () => {
   const { isOnline } = useAppContext();
 
   return (
-    <header className="lg:hidden bg-gradient-to-r from-[#144D32] to-[#1A6340] text-white px-4 pt-4 pb-4 rounded-b-[24px] sticky top-0 z-[80] shadow-md">
+    <header className="lg:hidden bg-gradient-to-r from-[#144D32] to-[#1A6340] text-white px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 rounded-b-[22px] sticky top-0 z-[80] shadow-md">
       <div className="flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0">
           <img
@@ -36,7 +36,7 @@ export const Topbar: React.FC = () => {
               isOnline ? 'bg-[#4ADE80]' : 'bg-red-400'
             }`}
           />
-          <span>{isOnline ? 'ปกติ' : 'ออฟไลน์'}</span>
+          <span>{isOnline ? 'ออนไลน์' : 'ออฟไลน์'}</span>
         </div>
       </div>
     </header>

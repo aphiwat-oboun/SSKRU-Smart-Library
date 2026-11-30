@@ -21,10 +21,10 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include "secrets.h" // เก็บ Wi-Fi / URL / API Key แยกไว้ใน secrets.h (ติด .gitignore ไม่ขึ้น Git)
+#include "config.h" // เก็บ Wi-Fi / URL / API Key แยกไว้ใน config.h (ติด .gitignore ไม่ขึ้น Git)
 
 // ============================================================================
-// 1. ตั้งค่าก่อนอัปโหลดลงบอร์ดจริง (แก้ไขค่าความลับในไฟล์ secrets.h)
+// 1. ตั้งค่าก่อนอัปโหลดลงบอร์ดจริง (แก้ไขค่าความลับในไฟล์ config.h)
 // ============================================================================
 
 const char* WIFI_SSID     = SECRET_WIFI_SSID;

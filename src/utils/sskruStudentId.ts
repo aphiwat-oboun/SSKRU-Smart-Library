@@ -13,12 +13,29 @@ interface SskruProgramConfig {
   majors?: Record<string, string>;
 }
 
-// โหลดไฟล์ config ลับเฉพาะเครื่อง (ถ้าเครื่องอื่น clone จาก Git แล้วไม่มีไฟล์นี้ ก็ยัง build ผ่านได้)
+// โหลดไฟล์ config ลับเฉพาะเครื่อง (ติด .gitignore) หรือจาก Environment Variable (VITE_SSKRU_PROGRAMS_JSON) บน Vercel/Netlify
 const secretModules = import.meta.glob<SskruProgramConfig>(
   '../config/sskruPrograms.secret.json',
   { eager: true, import: 'default' }
 );
-const programConfig: SskruProgramConfig = Object.values(secretModules)[0] || {};
+
+function loadProgramConfig(): SskruProgramConfig {
+  const fromFile = Object.values(secretModules)[0];
+  if (fromFile && fromFile.programs && Object.keys(fromFile.programs).length > 0) {
+    return fromFile;
+  }
+  const rawEnv = (import.meta.env.VITE_SSKRU_PROGRAMS_JSON || '').trim();
+  if (rawEnv) {
+    try {
+      return JSON.parse(rawEnv) as SskruProgramConfig;
+    } catch {
+      // ignore invalid JSON in env
+    }
+  }
+  return {};
+}
+
+const programConfig: SskruProgramConfig = loadProgramConfig();
 
 const DEGREE_LEVELS: Record<string, string> = programConfig.degreeLevels || {
   '1': 'ภาคปกติ',

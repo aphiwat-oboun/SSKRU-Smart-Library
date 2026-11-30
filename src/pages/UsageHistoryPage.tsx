@@ -136,7 +136,7 @@ export const UsageHistoryPage: React.FC = () => {
         cur.totalSeconds += dur;
         stuCountMap.set(cleanId, cur);
 
-        if (dec?.status === 'ACTIVE') {
+        if (dec && dec.status !== 'INVALID_YEAR') {
           const yKey = `ชั้นปีที่ ${dec.yearLevel}`;
           yearMap.set(yKey, (yearMap.get(yKey) || 0) + 1);
         } else if (info?.student_year) {

@@ -13,13 +13,19 @@ interface SskruProgramConfig {
   majors?: Record<string, string>;
 }
 
-// ฉีดค่ามาจาก vite.config.ts (อ่านจาก src/config/sskruPrograms.secret.json ที่ติด .gitignore หรือจาก Env VITE_SSKRU_PROGRAMS_JSON)
-declare const __SSKRU_PROGRAM_CONFIG__: SskruProgramConfig | undefined;
+// โหลดตารางรหัสสาขา/คณะจาก .env (VITE_SSKRU_PROGRAMS_JSON) — ไม่ขึ้น Git และใช้งานตรงกับ Vercel ได้เลย
+function loadProgramConfig(): SskruProgramConfig {
+  const raw = (import.meta.env.VITE_SSKRU_PROGRAMS_JSON || '').trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return (typeof parsed === 'string' ? JSON.parse(parsed) : parsed) as SskruProgramConfig;
+  } catch {
+    return {};
+  }
+}
 
-const programConfig: SskruProgramConfig =
-  typeof __SSKRU_PROGRAM_CONFIG__ !== 'undefined' && __SSKRU_PROGRAM_CONFIG__
-    ? __SSKRU_PROGRAM_CONFIG__
-    : {};
+const programConfig: SskruProgramConfig = loadProgramConfig();
 
 const DEGREE_LEVELS: Record<string, string> = programConfig.degreeLevels || {
   '1': 'ภาคปกติ',

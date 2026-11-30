@@ -13,7 +13,10 @@
 #define SECRET_WIFI_PASSWORD "113333555555"
 
 // 2) URL ของ Google Apps Script ระบบจริง + API Key
-#define SECRET_API_ENDPOINT "https://script.google.com/macros/s/AKfycbz1QFh5c_r2I_JKdtK6xV7nFb5aSbWV-mHF3TcRGQ9vH5g0GXh8vf3PSetQ40mSeHT1/exec"
+#define SECRET_API_ENDPOINT                                                    \
+  "https://script.google.com/macros/s/"                                        \
+  "AKfycbz1QFh5c_r2I_JKdtK6xV7nFb5aSbWV-mHF3TcRGQ9vH5g0GXh8vf3PSetQ40mSeHT1/"  \
+  "exec"
 #define SECRET_IOT_API_KEY "SSKRU_LIB_IOT_KEY_2026"
 
 #endif

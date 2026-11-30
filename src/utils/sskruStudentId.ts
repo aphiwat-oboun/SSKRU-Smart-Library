@@ -13,29 +13,13 @@ interface SskruProgramConfig {
   majors?: Record<string, string>;
 }
 
-// โหลดไฟล์ config ลับเฉพาะเครื่อง (ติด .gitignore) หรือจาก Environment Variable (VITE_SSKRU_PROGRAMS_JSON) บน Vercel/Netlify
-const secretModules = import.meta.glob<SskruProgramConfig>(
-  '../config/sskruPrograms.secret.json',
-  { eager: true, import: 'default' }
-);
+// ฉีดค่ามาจาก vite.config.ts (อ่านจาก src/config/sskruPrograms.secret.json ที่ติด .gitignore หรือจาก Env VITE_SSKRU_PROGRAMS_JSON)
+declare const __SSKRU_PROGRAM_CONFIG__: SskruProgramConfig | undefined;
 
-function loadProgramConfig(): SskruProgramConfig {
-  const fromFile = Object.values(secretModules)[0];
-  if (fromFile && fromFile.programs && Object.keys(fromFile.programs).length > 0) {
-    return fromFile;
-  }
-  const rawEnv = (import.meta.env.VITE_SSKRU_PROGRAMS_JSON || '').trim();
-  if (rawEnv) {
-    try {
-      return JSON.parse(rawEnv) as SskruProgramConfig;
-    } catch {
-      // ignore invalid JSON in env
-    }
-  }
-  return {};
-}
-
-const programConfig: SskruProgramConfig = loadProgramConfig();
+const programConfig: SskruProgramConfig =
+  typeof __SSKRU_PROGRAM_CONFIG__ !== 'undefined' && __SSKRU_PROGRAM_CONFIG__
+    ? __SSKRU_PROGRAM_CONFIG__
+    : {};
 
 const DEGREE_LEVELS: Record<string, string> = programConfig.degreeLevels || {
   '1': 'ภาคปกติ',
@@ -130,7 +114,6 @@ export function decodeSskruStudentId(rawInput: string): DecodedSskruStudent | nu
     isValid = false;
   } else if (!hasKnownProgram) {
     status = 'INVALID_PROGRAM';
-    yearLabel = `ไม่พบรหัสสาขา ${majorCode}`;
     errorTitle = `ไม่พบรหัสสาขา ${majorCode} ในระบบ มรภ.ศรีสะเกษ`;
     errorDetail = 'รหัสนักศึกษานี้อาจกรอกผิดหรือไม่มีอยู่จริง กรุณาตรวจสอบบัตรนักศึกษาอีกครั้ง';
     isValid = false;

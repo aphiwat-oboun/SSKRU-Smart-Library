@@ -18,6 +18,7 @@
  */
 
 #include <Arduino.h>
+#include <Wire.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -47,7 +48,7 @@ const bool ENABLE_BUZZER    = true;
 //   false = Passive Buzzer (ใช้เสียง tone — พบบ่อยสุด)
 //   true  = Active Buzzer (จ่ายไฟ HIGH/LOW ตรง ๆ — ถ้าเสียงเบาหรือเพี้ยนให้ลองสลับเป็น true)
 const bool BUZZER_IS_ACTIVE = false;
-const bool ENABLE_TM1637    = true;   // ตั้ง false ได้ถ้าไม่ได้ต่อจอตัวเลข 4 หลัก
+const bool ENABLE_OLED      = true;   // จอ OLED I2C (SSD1306 128x64) ไม่ต้องลง Library เพิ่ม!
 
 // ============================================================================
 // 2. ขา GPIO ของบอร์ด ESP32 จริง (ใช้ได้ทั้งบอร์ด 30 ขา และ 38 ขา)
@@ -57,8 +58,8 @@ const int PIN_LED_GREEN   = 26;   // LED สีเขียว (+ ตัวต�
 const int PIN_LED_YELLOW  = 33;   // LED สีเหลือง (+ ตัวต้านทาน 220Ω -> GND)
 const int PIN_LED_RED     = 25;   // LED สีแดง (+ ตัวต้านทาน 220Ω -> GND)
 const int PIN_BUZZER      = 14;   // Buzzer ขา (+) -> GPIO 14, ขา (-) -> GND
-const int PIN_TM1637_CLK  = 18;   // จอ TM1637 ขา CLK
-const int PIN_TM1637_DIO  = 19;   // จอ TM1637 ขา DIO
+const int PIN_OLED_SDA    = 21;   // จอ OLED ขา SDA -> GPIO 21 (มาตรฐาน I2C ESP32)
+const int PIN_OLED_SCL    = 22;   // จอ OLED ขา SCL -> GPIO 22 (มาตรฐาน I2C ESP32)
 
 // ============================================================================
 // 3. TIMING CONSTANTS (ปรับอัตโนมัติตาม DEMO_FAST_MODE)
@@ -76,90 +77,130 @@ const unsigned long OVER_REPEAT_MS      = DEMO_FAST_MODE ? 25000UL : 300000UL;
 const int           MAX_OVERTIME_BEEPS  = 2; // เตือนหมดเวลาสูงสุด 2 ครั้งแล้วเงียบ (ไม่ให้รำคาญ)
 
 // ============================================================================
-// 4. TM1637 4-DIGIT DISPLAY DRIVER (Built-in ไม่ต้องลง Library เพิ่ม)
+// 4. OLED SSD1306 128x64 I2C DRIVER (Built-in ใช้แค่ Wire.h ไม่ต้องลง Library!)
 // ============================================================================
-const uint8_t TM1637_DIGITS[10] = {
-  0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
-};
+uint8_t oledAddr = 0x3C;
+bool oledReady = false;
+uint8_t oledBuf[1024]; // 128 x 64 / 8
 
-void tm1637Delay() { delayMicroseconds(50); }
-void tm1637Start() {
-  pinMode(PIN_TM1637_DIO, OUTPUT);
-  digitalWrite(PIN_TM1637_DIO, HIGH);
-  digitalWrite(PIN_TM1637_CLK, HIGH);
-  tm1637Delay();
-  digitalWrite(PIN_TM1637_DIO, LOW);
-  tm1637Delay();
+void oledCmd(uint8_t c) {
+  Wire.beginTransmission(oledAddr);
+  Wire.write(0x00);
+  Wire.write(c);
+  Wire.endTransmission();
 }
-void tm1637Stop() {
-  pinMode(PIN_TM1637_CLK, OUTPUT);
-  digitalWrite(PIN_TM1637_CLK, LOW);
-  tm1637Delay();
-  pinMode(PIN_TM1637_DIO, OUTPUT);
-  digitalWrite(PIN_TM1637_DIO, LOW);
-  tm1637Delay();
-  digitalWrite(PIN_TM1637_CLK, HIGH);
-  tm1637Delay();
-  digitalWrite(PIN_TM1637_DIO, HIGH);
-  tm1637Delay();
-}
-bool tm1637WriteByte(uint8_t b) {
-  pinMode(PIN_TM1637_DIO, OUTPUT);
-  for (uint8_t i = 0; i < 8; i++) {
-    digitalWrite(PIN_TM1637_CLK, LOW);
-    tm1637Delay();
-    digitalWrite(PIN_TM1637_DIO, (b & 0x01) ? HIGH : LOW);
-    tm1637Delay();
-    digitalWrite(PIN_TM1637_CLK, HIGH);
-    tm1637Delay();
-    b >>= 1;
+
+void oledInit() {
+  if (!ENABLE_OLED) return;
+  Wire.begin(PIN_OLED_SDA, PIN_OLED_SCL);
+  Wire.setClock(400000);
+
+  // ตรวจหาจอ OLED อัตโนมัติที่แอดเดรส 0x3C หรือ 0x3D
+  Wire.beginTransmission(0x3C);
+  if (Wire.endTransmission() == 0) {
+    oledAddr = 0x3C;
+    oledReady = true;
+  } else {
+    Wire.beginTransmission(0x3D);
+    if (Wire.endTransmission() == 0) {
+      oledAddr = 0x3D;
+      oledReady = true;
+    }
   }
-  digitalWrite(PIN_TM1637_CLK, LOW);
-  pinMode(PIN_TM1637_DIO, INPUT_PULLUP);
-  tm1637Delay();
-  digitalWrite(PIN_TM1637_CLK, HIGH);
-  tm1637Delay();
-  bool ack = (digitalRead(PIN_TM1637_DIO) == LOW);
-  digitalWrite(PIN_TM1637_CLK, LOW);
-  pinMode(PIN_TM1637_DIO, OUTPUT);
-  tm1637Delay();
-  return ack;
-}
-void tm1637Init() {
-  if (!ENABLE_TM1637) return;
-  pinMode(PIN_TM1637_CLK, OUTPUT);
-  pinMode(PIN_TM1637_DIO, OUTPUT);
-  digitalWrite(PIN_TM1637_CLK, HIGH);
-  digitalWrite(PIN_TM1637_DIO, HIGH);
-}
-void tm1637WriteSegments(const uint8_t segs[4]) {
-  if (!ENABLE_TM1637) return;
-  tm1637Start(); tm1637WriteByte(0x40); tm1637Stop();
-  tm1637Start(); tm1637WriteByte(0xC0);
-  for (int i = 0; i < 4; i++) tm1637WriteByte(segs[i]);
-  tm1637Stop();
-  tm1637Start(); tm1637WriteByte(0x8F); tm1637Stop();
-}
-void tm1637ShowNumber(int num, bool showColon) {
-  int n = constrain(num, 0, 9999);
-  uint8_t segs[4] = {
-    TM1637_DIGITS[(n / 1000) % 10],
-    TM1637_DIGITS[(n / 100) % 10],
-    TM1637_DIGITS[(n / 10) % 10],
-    TM1637_DIGITS[n % 10]
+  if (!oledReady) {
+    Serial.println("[OLED] Not detected on I2C (SDA=21, SCL=22). Continuing without OLED.");
+    return;
+  }
+  Serial.printf("[OLED] SSD1306 detected at 0x%02X (SDA=%d, SCL=%d)\n", oledAddr, PIN_OLED_SDA, PIN_OLED_SCL);
+
+  const uint8_t initSeq[] = {
+    0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40,
+    0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12,
+    0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF
   };
-  if (showColon) segs[1] |= 0x80;
-  tm1637WriteSegments(segs);
+  for (size_t i = 0; i < sizeof(initSeq); i++) oledCmd(initSeq[i]);
+  memset(oledBuf, 0, sizeof(oledBuf));
 }
-void tm1637ShowClock(unsigned long a, unsigned long b, bool showColon) {
-  uint8_t segs[4] = {
-    TM1637_DIGITS[(a / 10) % 10],
-    TM1637_DIGITS[a % 10],
-    TM1637_DIGITS[(b / 10) % 10],
-    TM1637_DIGITS[b % 10]
+
+void oledClear() {
+  memset(oledBuf, 0, sizeof(oledBuf));
+}
+
+void oledSetPixel(int x, int y) {
+  if (x < 0 || x >= 128 || y < 0 || y >= 64) return;
+  oledBuf[x + (y / 8) * 128] |= (1 << (y & 7));
+}
+
+void oledFlush() {
+  if (!oledReady) return;
+  oledCmd(0x21); oledCmd(0); oledCmd(127);
+  oledCmd(0x22); oledCmd(0); oledCmd(7);
+  for (int i = 0; i < 1024; i += 16) {
+    Wire.beginTransmission(oledAddr);
+    Wire.write(0x40);
+    for (int j = 0; j < 16; j++) Wire.write(oledBuf[i + j]);
+    Wire.endTransmission();
+  }
+}
+
+// 5x7 Minimal Font (0-9, A-Z, : - ! / . space)
+void oledGetGlyph(char ch, uint8_t out[5]) {
+  static const uint8_t digits[10][5] = {
+    {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00}, {0x42,0x61,0x51,0x49,0x46},
+    {0x21,0x41,0x45,0x4B,0x31}, {0x18,0x14,0x12,0x7F,0x10}, {0x27,0x45,0x45,0x45,0x39},
+    {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03}, {0x36,0x49,0x49,0x49,0x36},
+    {0x06,0x49,0x49,0x29,0x1E}
   };
-  if (showColon) segs[1] |= 0x80;
-  tm1637WriteSegments(segs);
+  static const uint8_t letters[26][5] = {
+    {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
+    {0x3E,0x41,0x49,0x49,0x7A}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
+    {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
+    {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
+    {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
+    {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
+    {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}
+  };
+  memset(out, 0, 5);
+  if (ch >= 'a' && ch <= 'z') ch = ch - 'a' + 'A';
+  if (ch >= '0' && ch <= '9') { memcpy(out, digits[ch - '0'], 5); return; }
+  if (ch >= 'A' && ch <= 'Z') { memcpy(out, letters[ch - 'A'], 5); return; }
+  if (ch == ':') { out[2] = 0x36; return; }
+  if (ch == '-') { out[1] = out[2] = out[3] = 0x08; return; }
+  if (ch == '!') { out[2] = 0x5F; return; }
+  if (ch == '.') { out[2] = 0x60; return; }
+  if (ch == '/') { out[0]=0x20; out[1]=0x10; out[2]=0x08; out[3]=0x04; out[4]=0x02; return; }
+}
+
+void oledDrawText(int x, int y, const char* txt, int scale) {
+  uint8_t g[5];
+  while (*txt) {
+    oledGetGlyph(*txt++, g);
+    for (int col = 0; col < 5; col++) {
+      for (int row = 0; row < 7; row++) {
+        if (g[col] & (1 << row)) {
+          for (int sx = 0; sx < scale; sx++) {
+            for (int sy = 0; sy < scale; sy++) {
+              oledSetPixel(x + col * scale + sx, y + row * scale + sy);
+            }
+          }
+        }
+      }
+    }
+    x += 6 * scale;
+  }
+}
+
+void oledDrawCentered(int y, const char* txt, int scale) {
+  int w = (int)strlen(txt) * 6 * scale - scale;
+  int x = (128 - w) / 2;
+  if (x < 0) x = 0;
+  oledDrawText(x, y, txt, scale);
+}
+
+void oledDrawHLine(int y) {
+  for (int x = 0; x < 128; x++) oledSetPixel(x, y);
 }
 
 // ============================================================================
@@ -525,43 +566,64 @@ void updateLEDs() {
   }
 }
 
-void updateTM1637Display() {
-  if (!ENABLE_TM1637) return;
+void updateOLEDDisplay() {
+  if (!oledReady) return;
   unsigned long now = millis();
   if (now - lastDisplayUpdateMs < DISPLAY_REFRESH_MS) return;
   lastDisplayUpdateMs = now;
   bool colonOn = ((now / 500) % 2) == 0;
 
+  oledClear();
+
+  // แถบบน: ชื่อห้อง + สถานะ Wi-Fi
+  char topBuf[24];
+  snprintf(topBuf, sizeof(topBuf), "SSKRU %s", ROOM_ID);
+  oledDrawText(2, 1, topBuf, 1);
+  oledDrawText(100, 1, (WiFi.status() == WL_CONNECTED) ? "WIFI" : "WAIT", 1);
+  oledDrawHLine(11);
+
+  char bigText[16] = "FREE";
+  const char* statusText = "ROOM AVAILABLE";
+
   if (currentPhase == PHASE_AVAILABLE) {
-    tm1637ShowNumber(ROOM_NUMBER_INT, false);
-    return;
-  }
-
-  unsigned long elapsed = getLiveElapsedSec();
-  if (currentPhase == PHASE_GRACE) {
-    unsigned long rem = (elapsed < GRACE_SECONDS) ? (GRACE_SECONDS - elapsed) : 0;
-    tm1637ShowClock(rem / 60, rem % 60, colonOn);
-    return;
-  }
-
-  if (currentPhase == PHASE_OVERTIME) {
-    tm1637ShowClock(0, 0, colonOn);
-    return;
-  }
-
-  unsigned long usageElapsed = elapsed - GRACE_SECONDS;
-  unsigned long remSec = (usageElapsed < USAGE_SECONDS) ? (USAGE_SECONDS - usageElapsed) : 0;
-  if (remSec >= 3600) {
-    tm1637ShowClock(remSec / 3600, (remSec % 3600) / 60, colonOn);
+    snprintf(bigText, sizeof(bigText), "FREE");
+    statusText = "ROOM AVAILABLE";
   } else {
-    tm1637ShowClock(remSec / 60, remSec % 60, colonOn);
+    unsigned long elapsed = getLiveElapsedSec();
+    if (currentPhase == PHASE_GRACE) {
+      unsigned long rem = (elapsed < GRACE_SECONDS) ? (GRACE_SECONDS - elapsed) : 0;
+      snprintf(bigText, sizeof(bigText), "%02lu%c%02lu", rem / 60, colonOn ? ':' : ' ', rem % 60);
+      statusText = "ENTER ROOM NOW";
+    } else if (currentPhase == PHASE_OVERTIME) {
+      snprintf(bigText, sizeof(bigText), "00%c00", colonOn ? ':' : ' ');
+      statusText = "TIME UP! RETURN";
+    } else {
+      unsigned long usageElapsed = elapsed - GRACE_SECONDS;
+      unsigned long remSec = (usageElapsed < USAGE_SECONDS) ? (USAGE_SECONDS - usageElapsed) : 0;
+      if (remSec >= 3600) {
+        snprintf(bigText, sizeof(bigText), "%02lu%c%02lu",
+                 remSec / 3600, colonOn ? ':' : ' ', (remSec % 3600) / 60);
+      } else {
+        snprintf(bigText, sizeof(bigText), "%02lu%c%02lu",
+                 remSec / 60, colonOn ? ':' : ' ', remSec % 60);
+      }
+      statusText = (currentPhase == PHASE_WARNING_20M) ? "WARN! PACK UP" : "IN USE - ACTIVE";
+    }
   }
+
+  // ตัวเลขใหญ่มากตรงกลาง (3x scale)
+  oledDrawCentered(19, bigText, 3);
+  oledDrawHLine(48);
+  // สถานะด้านล่าง
+  oledDrawCentered(53, statusText, 1);
+
+  oledFlush();
 }
 
 // ============================================================================
 // 10. SETUP & LOOP
 // ============================================================================
-// Background FreeRTOS Task บน Core 0: งานเบา (ไฟ LED + จอ TM1637 + Buzzer) ยอมคาย CPU ทุก 25ms -> ไม่มีทางติด Watchdog!
+// Background FreeRTOS Task บน Core 0: งานเบา (ไฟ LED + จอ OLED + Buzzer) ยอมคาย CPU ทุก 25ms -> ไม่มีทางติด Watchdog!
 void uiDisplayTask(void* pvParameters) {
   (void)pvParameters;
   for (;;) {
@@ -575,7 +637,7 @@ void uiDisplayTask(void* pvParameters) {
     }
     updatePhaseAndAlarms();
     updateLEDs();
-    updateTM1637Display();
+    updateOLEDDisplay();
     vTaskDelay(pdMS_TO_TICKS(25));
   }
 }
@@ -584,7 +646,7 @@ void setup() {
   Serial.begin(115200);
   delay(250);
   Serial.println("\n=============================================");
-  Serial.printf("  SSKRU Smart Library REAL ESP32 (%s Dual-Core)\n", ROOM_ID);
+  Serial.printf("  SSKRU Smart Library REAL ESP32 (%s OLED)\n", ROOM_ID);
   Serial.printf("  Mode: %s | Grace=%lus | Usage=%lus | Warn=%lus\n",
                 DEMO_FAST_MODE ? "DEMO FAST (Presentation)" : "REAL TIME",
                 GRACE_SECONDS, USAGE_SECONDS, WARNING_20M_SECONDS);
@@ -597,8 +659,14 @@ void setup() {
   pinMode(PIN_BUZZER,      OUTPUT);
   stopBuzzerNow();
 
-  tm1637Init();
-  tm1637ShowNumber(ROOM_NUMBER_INT, false);
+  oledInit();
+  if (oledReady) {
+    oledClear();
+    oledDrawCentered(12, "SSKRU LIBRARY", 1);
+    oledDrawCentered(28, ROOM_ID, 2);
+    oledDrawCentered(50, "STARTING...", 1);
+    oledFlush();
+  }
 
   // ทดสอบไฟทีละสี (เขียว -> เหลือง -> แดง) + เสียงสั้น 1 ที เพื่อเช็กว่าต่อสายถูกครบตอนเสียบไฟ!
   digitalWrite(PIN_LED_GREEN, HIGH);  delay(220); digitalWrite(PIN_LED_GREEN, LOW);
